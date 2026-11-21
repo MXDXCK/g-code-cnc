@@ -160,7 +160,8 @@ async function ocrWords(cv, worker) {
 }
 
 /** Склеить соседние слова одной строки и поправить типичные ошибки OCR в обозначении диаметра. */
-function phrases(words) {
+const KEY_RU = /толщ|глуб|сквозн|фаск|карман|паз|отв|радиус|неуказ/i;
+function phrases(words, ru = false) {
   // вдоль строки: для 0° — x растёт; для 90° (текст снизу вверх) — y убывает
   const ws = words.map(w => ({ ...w, h: w.ang ? w.x1 - w.x0 : w.y1 - w.y0 }));
   const along = w => w.ang ? -w.y1 : w.x0, alongEnd = w => w.ang ? -w.y0 : w.x1, across = w => w.ang ? (w.x0 + w.x1) / 2 : (w.y0 + w.y1) / 2;
@@ -185,23 +186,33 @@ function phrases(words) {
   }
   // «слова» без цифр с низкой уверенностью — обычно это углы и штрихи чертежа («L», «=)»), а не надписи:
   // их не берём, чтобы они не закрывали линии под собой
-  return out.filter(p => /\d/.test(p.s) || p.conf >= 0.85);
+  // (русский проход: строки с ключевыми словами — «Сквозное», «Глубина» — берём и с меньшей уверенностью, они только подсказка)
+  return out.filter(p => /\d/.test(p.s) || p.conf >= 0.85 || ru && KEY_RU.test(p.s) && p.conf >= 0.5);
 }
 
-/** Объединить основной OCR (eng) и проход с русским словарём: строка с русским ключевым словом заменяет строку основного
- *  прохода на том же месте, только если числа в них совпадают и в основной нет знака Ø; новая строка добавляется,
- *  если на её месте основной проход ничего не прочёл. Иначе остаётся основная строка. */
+/** Объединить основной OCR (eng) и проход с русским словарём (строки с русскими ключевыми словами).
+ *  Числа, Ø, R, M и поля допусков всегда берутся из основного прохода (русский словарь путает Ø с «2»/«9», R с «В»).
+ *  • числа совпали (считаются только «числовые» слова, не «ny6uHa») → русские слова + числа основного прохода;
+ *  • в основном — голое число, а русский прочёл его вместе со словами («4» и «4 отв. 98») → строка русская, с пометкой:
+ *    голое число не должно стать размером, если это часть надписи;
+ *  • иначе — основная строка; русская строка на пустом месте добавляется. */
 export function combineRu(E, R) {
-  const KEY = /толщ|глуб|сквозн|фаск|карман|паз|отв|радиус|неуказ/i;
-  const digits = s => (String(s).match(/\d+(?:[.,]\d+)?/g) || []).join(' ');
+  const numTok = t => /\d/.test(t) && (t.match(/[A-Za-zА-Яа-яЁё]/g) || []).length <= 2;
+  const toks = s => String(s).split(/\s+/).filter(Boolean);
+  const digits = s => toks(s).filter(numTok).map(t => (t.match(/\d+(?:[.,]\d+)?/g) || []).join(' ')).join(' ');
   const ov = (a, b) => a.ang === b.ang && a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
   const out = E.map(e => ({ ...e }));
   for (const r of R) {
-    if (!/[а-яё]{3,}/i.test(r.s) || !KEY.test(r.s)) continue;
+    if (!/[а-яё]{3,}/i.test(r.s) || !KEY_RU.test(r.s)) continue;
     const hits = out.filter(e => ov(e, r));
     if (!hits.length) { if (r.conf >= 0.6) out.push({ ...r, ru: true }); continue; }
-    if (hits.length === 1 && digits(hits[0].s) === digits(r.s) && !/Ø/.test(hits[0].s)) {
-      const e = hits[0]; Object.assign(e, { s: r.s, x0: Math.min(e.x0, r.x0), y0: Math.min(e.y0, r.y0), x1: Math.max(e.x1, r.x1), y1: Math.max(e.y1, r.y1), conf: Math.min(e.conf, r.conf), ru: true });
+    if (hits.length !== 1) continue;
+    const e = hits[0], box = { x0: Math.min(e.x0, r.x0), y0: Math.min(e.y0, r.y0), x1: Math.max(e.x1, r.x1), y1: Math.max(e.y1, r.y1), conf: Math.min(e.conf, r.conf), ru: true };
+    if (!/Ø/.test(e.s) && digits(e.s) === digits(r.s)) {
+      const eN = toks(e.s).filter(numTok); let k = 0;
+      Object.assign(e, box, { s: toks(r.s).map(t => numTok(t) && k < eN.length ? eN[k++] : t).join(' ') });
+    } else if (/^\d+(?:[.,]\d+)?$/.test(e.s.trim()) && toks(r.s).some(t => t === e.s.trim())) {
+      Object.assign(e, box, { s: r.s, guess: 'число прочитано вместе со словами — это часть надписи, не размер' });
     }
   }
   return out;
@@ -312,7 +323,7 @@ export async function importRaster(blob, env) {
   if (env.ocr && env.ocrRu) {
     const w2 = await env.ocrRu().catch(() => null);
     if (!w2) warn.push('русские надписи не распознавались (нет словаря) — «Толщина», «Глубина» и т. п. проверь сам');
-    else try { words = combineRu(words, phrases(await ocrWords(cv, w2))); } finally { if (w2.terminate) await w2.terminate().catch(() => {}); }
+    else try { words = combineRu(words, phrases(await ocrWords(cv, w2), true)); } finally { if (w2.terminate) await w2.terminate().catch(() => {}); }
   }
   const inText = (x, y, m = 3) => words.some(w => x >= w.x0 - m && x <= w.x1 + m && y >= w.y0 - m && y <= w.y1 + m);
   const raw0 = env.at.atLines(g, W, H, 50);

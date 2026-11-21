@@ -29,8 +29,12 @@ export function parseDimText(raw) {
   let m;
   const cnt = /(\d+)\s*(?:отв\.?|отверст\w*|holes?|x)\s*(?=Ø|M\d|$)/i.exec(s);
   if (cnt) r.count = +cnt[1];
-  if ((m = new RegExp(String.raw`Ø\s*` + NUM + String.raw`\s*([A-Za-z]{1,2}\d{1,2})?`).exec(s))) {
-    r.kind = 'dia'; r.value = toN(m[1]); if (m[2]) r.tol = { fit: m[2], upper: null, lower: null };
+  const DEV = String.raw`(?:\s*±\s*` + NUM + String.raw`|\s*([+-]\s*\d+(?:[.,]\d+)?)\s*([+-]\s*\d+(?:[.,]\d+)?)?)?`;
+  const dev = (pm, a, b) => pm ? { upper: toN(pm), lower: -toN(pm) } : a ? (() => { const u = toN(a.replace(/\s/g, '')), v = b ? toN(b.replace(/\s/g, '')) : 0; return { upper: Math.max(u, v), lower: Math.min(u, v) }; })() : null;
+  if ((m = new RegExp(String.raw`Ø\s*` + NUM + String.raw`\s*([A-Za-z]{1,2}\d{1,2})?` + DEV + '$').exec(s)) || (m = new RegExp(String.raw`Ø\s*` + NUM + String.raw`\s*([A-Za-z]{1,2}\d{1,2})?`).exec(s))) {
+    r.kind = 'dia'; r.value = toN(m[1]);
+    const d = dev(m[3], m[4], m[5]); if (m[2] || d) r.tol = { fit: m[2] || undefined, upper: d ? d.upper : null, lower: d ? d.lower : null };
+    if (r.tol && r.tol.fit === undefined) delete r.tol.fit;
   } else if ((m = new RegExp(String.raw`(?:^|\s)M\s*` + NUM + String.raw`(?:\s*x\s*` + NUM + ')?').exec(s))) {
     r.kind = 'thread'; r.value = toN(m[1]); if (m[2]) r.pitch = toN(m[2]);
   } else if ((m = new RegExp(String.raw`(?:^|\s)R\s*` + NUM).exec(s))) {
@@ -41,7 +45,7 @@ export function parseDimText(raw) {
     r.kind = 'depth'; r.value = toN(m[1]);
   } else if (/сквозн/i.test(s)) {
     r.kind = 'through';
-  } else if ((m = new RegExp(String.raw`(?:^|фаска\s*)` + NUM + String.raw`\s*x\s*45\s*°?$`, 'i').exec(s))) {
+  } else if ((m = new RegExp(String.raw`(?:^|фаска\s*)[CС]?\s*` + NUM + String.raw`\s*x\s*45\s*°?$`, 'i').exec(s))) {   // «2×45°», «C1×45°», «Фаска 1×45°»
     r.kind = 'chamfer'; r.value = toN(m[1]);
   } else if ((m = new RegExp('^' + NUM + String.raw`(?:\s*±\s*` + NUM + String.raw`|\s*([+-]\s*\d+(?:[.,]\d+)?)\s*([+-]\s*\d+(?:[.,]\d+)?)?)?$`).exec(s))) {
     r.kind = 'linear'; r.value = toN(m[1]);
