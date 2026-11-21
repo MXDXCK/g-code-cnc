@@ -43,10 +43,28 @@ async function store(name, mode) {
   return { t, s: t.objectStore(name) };
 }
 
+// Файлы (Blob/File) хранятся как ArrayBuffer с типом и именем: Safari в режиме «Частный доступ» (и WebKit в тестах)
+// не умеет класть Blob в IndexedDB — запись падала с ошибкой без текста. Старые записи с Blob читаются как раньше.
+const isBlob = v => typeof Blob !== 'undefined' && v instanceof Blob;
+async function pack(v) {
+  if (isBlob(v)) return { __fresaBlob: await v.arrayBuffer(), type: v.type || '', name: v.name || '', lastModified: v.lastModified || 0 };
+  if (v && typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype) {
+    const o = {}; for (const [k, x] of Object.entries(v)) o[k] = isBlob(x) ? await pack(x) : x; return o;
+  }
+  return v;
+}
+function unpack(v) {
+  if (v && typeof v === 'object' && v.__fresaBlob instanceof ArrayBuffer)
+    return v.name && typeof File === 'function' ? new File([v.__fresaBlob], v.name, { type: v.type, lastModified: v.lastModified }) : new Blob([v.__fresaBlob], { type: v.type });
+  if (v && typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype) {
+    let ch = false; const o = {}; for (const [k, x] of Object.entries(v)) { o[k] = x && x.__fresaBlob instanceof ArrayBuffer ? (ch = true, unpack(x)) : x; } return ch ? o : v;
+  }
+  return v;
+}
 /** Прочитать значение. */
-export async function get(name, key) { const { s } = await store(name, 'readonly'); return req2p(s.get(key)); }
-/** Записать значение и дождаться завершения транзакции. */
-export async function put(name, key, value) { const { t, s } = await store(name, 'readwrite'); s.put(value, key); await tx2p(t); }
+export async function get(name, key) { const { s } = await store(name, 'readonly'); return unpack(await req2p(s.get(key))); }
+/** Записать значение и дождаться завершения транзакции (файлы внутри значения — см. pack). */
+export async function put(name, key, value) { const v = await pack(value); const { t, s } = await store(name, 'readwrite'); s.put(v, key); await tx2p(t); }
 /** Удалить значение (только из IndexedDB). */
 export async function del(name, key) { const { t, s } = await store(name, 'readwrite'); s.delete(key); await tx2p(t); }
 /** Все ключи хранилища. */
