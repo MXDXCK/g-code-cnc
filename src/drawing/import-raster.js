@@ -1,8 +1,10 @@
+import { findSheet, warp } from './rectify.js';
 // Фото / скан чертежа → отрезки, окружности, надписи (в пикселях, ось Y вверх) — без нейросети.
 // Линии: адаптивный порог и утоньшение из автообводки Fresa (window.__at.atLines), отрезки — Дуглас–Пекер.
 // Окружности: голосование краёв (Хаф) + проверка, что кольцо чернил обходит ≥ 75% окружности; центр уточняется по скелету.
 // Надписи: Tesseract (уже есть в приложении), режим «разреженный текст» + второй проход для повёрнутых на 90°.
-// Ограничения прототипа: снимок должен быть ровным (без сильной перспективы), язык распознавания — eng (цифры и латиница).
+// Перспектива: лист ищется на фоне и распрямляется (rectify.js); углы можно задать вручную. Освещение выравнивается.
+// Надписи: eng (числа, Ø) + rus+eng (русские слова).
 
 const rdp = (P, eps) => {
   if (P.length < 3) return P;
@@ -73,18 +75,48 @@ function estimateSkew(segs, minLen) {
   return 0;
 }
 
+/** Размер картинки по заголовку JPEG/PNG — без раскодирования (чтобы большое фото сразу уменьшать при раскодировании). */
+export async function imageSize(blob) {
+  const b = new Uint8Array(await blob.slice(0, 256 * 1024).arrayBuffer());
+  if (b[0] === 0x89 && b[1] === 0x50) return { w: (b[16] << 24 | b[17] << 16 | b[18] << 8 | b[19]) >>> 0, h: (b[20] << 24 | b[21] << 16 | b[22] << 8 | b[23]) >>> 0 };
+  if (b[0] === 0xFF && b[1] === 0xD8) for (let i = 2; i + 9 < b.length;) {
+    if (b[i] !== 0xFF) { i++; continue; } const m = b[i + 1], len = b[i + 2] << 8 | b[i + 3];
+    if (m >= 0xC0 && m <= 0xCF && m !== 0xC4 && m !== 0xC8 && m !== 0xCC) return { w: b[i + 7] << 8 | b[i + 8], h: b[i + 5] << 8 | b[i + 6] };
+    i += 2 + len;
+  }
+  return null;
+}
+
+/**
+ * Раскодировать фото сразу уменьшенным (≤ maxSide по большей стороне; на iPhone полноразмерное фото 12–48 Мп
+ * в памяти — 50–200 МБ на копию). Возвращает яркость (одна копия) и размеры; растровая картинка сразу освобождается.
+ */
 async function decode(blob, maxSide) {
-  const bm = await createImageBitmap(blob), k = Math.min(1, maxSide / Math.max(bm.width, bm.height));
+  const sz = await imageSize(blob).catch(() => null);
+  let bm = null;
+  if (sz && Math.max(sz.w, sz.h) > maxSide * 1.05) {
+    const k0 = maxSide / Math.max(sz.w, sz.h);
+    try { bm = await createImageBitmap(blob, { resizeWidth: Math.round(sz.w * k0), resizeQuality: 'high' }); } catch (e) { bm = null; }
+  }
+  if (!bm) bm = await createImageBitmap(blob);
+  const srcW = sz ? sz.w : bm.width, srcH = sz ? sz.h : bm.height;
+  const k = Math.min(1, maxSide / Math.max(bm.width, bm.height));
   const W = Math.round(bm.width * k), H = Math.round(bm.height * k), cv = document.createElement('canvas'); cv.width = W; cv.height = H;
   const c = cv.getContext('2d', { willReadFrequently: true }); c.fillStyle = '#fff'; c.fillRect(0, 0, W, H); c.drawImage(bm, 0, 0, W, H);
+  if (bm.close) bm.close();
   const d = c.getImageData(0, 0, W, H).data, g = new Float32Array(W * H);
   for (let i = 0; i < W * H; i++) g[i] = 0.299 * d[4 * i] + 0.587 * d[4 * i + 1] + 0.114 * d[4 * i + 2];
-  flatten(g, W, H);
-  // OCR читает выровненную картинку (тени и неровный свет убраны)
-  const id = c.createImageData(W, H);
-  for (let i = 0; i < W * H; i++) { const v = g[i]; id.data[4 * i] = id.data[4 * i + 1] = id.data[4 * i + 2] = v; id.data[4 * i + 3] = 255; }
-  c.putImageData(id, 0, 0);
-  return { cv, g, W, H, k, srcW: bm.width, srcH: bm.height };
+  cv.width = cv.height = 0;                                                       // освободить память холста
+  return { g, W, H, k: W / Math.max(1, srcW), srcW, srcH };
+}
+
+/** Серый холст из яркости (для OCR и миниатюры). */
+function grayCanvas(g, W, H, maxSide = 0) {
+  const s = maxSide ? Math.min(1, maxSide / Math.max(W, H)) : 1, w = Math.max(1, Math.round(W * s)), h = Math.max(1, Math.round(H * s));
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+  const c = cv.getContext('2d', { willReadFrequently: true }), id = c.createImageData(w, h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const v = g[Math.min(H - 1, Math.floor(y / s)) * W + Math.min(W - 1, Math.floor(x / s))], o = 4 * (y * w + x); id.data[o] = id.data[o + 1] = id.data[o + 2] = v; id.data[o + 3] = 255; }
+  c.putImageData(id, 0, 0); return cv;
 }
 
 /** Выровнять освещение: яркость бумаги оценивается максимумом по крупным клеткам (чернила тёмные и тонкие), сглаживается
@@ -175,6 +207,20 @@ export function combineRu(E, R) {
   return out;
 }
 
+/** Толщина линии отрезка (пикс.): медиана ширины чернил поперёк линии в 7 точках. Координаты отрезка — ось Y вверх. */
+function strokeWidth(g, W, H, ink, sg) {
+  const L = Math.hypot(sg.x2 - sg.x1, sg.y2 - sg.y1) || 1, nx = -(sg.y2 - sg.y1) / L, ny = (sg.x2 - sg.x1) / L, R = [];
+  for (let k = 1; k <= 7; k++) {
+    const t = 0.1 + 0.8 * k / 8, x = sg.x1 + t * (sg.x2 - sg.x1), y = H - (sg.y1 + t * (sg.y2 - sg.y1));
+    const isInk = (u, v) => { const X = Math.round(u), Y = Math.round(v); return X >= 0 && Y >= 0 && X < W && Y < H && g[Y * W + X] < ink; };
+    let c = 0; for (let d = -1; d <= 1; d++) if (isInk(x + d * nx, y - d * ny)) c++;
+    if (!c) continue;
+    let a = 0, b = 0; while (a < 25 && isInk(x + (a + 1) * nx, y - (a + 1) * ny)) a++; while (b < 25 && isInk(x - (b + 1) * nx, y + (b + 1) * ny)) b++;
+    R.push(a + b + 1);
+  }
+  R.sort((p, q) => p - q); return R.length ? R[R.length >> 1] : 0;
+}
+
 /** Порог Оцу по гистограмме яркости (чернила / бумага). */
 function otsu(g) {
   const h = new Float64Array(256); for (let i = 0; i < g.length; i++) h[Math.max(0, Math.min(255, g[i] | 0))]++;
@@ -235,8 +281,30 @@ function houghCircles(g, W, H, skip, rMin, rMax) {
  * @param {{at:object, ocr?:object, maxSide?:number}} env  at = window.__at, ocr = воркер Tesseract (или null — без надписей)
  */
 export async function importRaster(blob, env) {
-  const { cv, g, W, H, k, srcW, srcH } = await decode(blob, env.maxSide || 1600);
-  const warn = [];
+  const D = await decode(blob, env.maxSide || 1600), warn = [];
+  // 1–2) лист и перспектива: env.rect — undefined (сам), null (не исправлять), [[x,y]×4] в долях кадра (углы от человека)
+  const thumbCv = grayCanvas(D.g, D.W, D.H, 480), thumb = thumbCv.toDataURL('image/jpeg', 0.7); thumbCv.width = thumbCv.height = 0;
+  let quad = null, rect = { mode: 'none', thumb, W: D.W, H: D.H };
+  if (Array.isArray(env.rect)) { quad = env.rect.map(([x, y]) => [x * D.W, y * D.H]); rect.mode = 'manual'; }
+  else if (env.rect !== null) {
+    const S = findSheet(D.g, D.W, D.H);
+    if (S.quad) {
+      const far = S.quad.some((p, i) => Math.hypot(p[0] - [0, D.W, D.W, 0][i], p[1] - [0, 0, D.H, D.H][i]) > 0.005 * Math.hypot(D.W, D.H));
+      if (far) { quad = S.quad; rect.mode = 'auto'; rect.conf = S.conf; }
+    } else rect.why = S.why;
+  }
+  let g = D.g, W = D.W, H = D.H;
+  if (quad) {
+    const R = warp(D.g, D.W, D.H, quad, env.maxSide || 1600);
+    if (R) { g = R.g; W = R.W; H = R.H; rect.quad = quad.map(([x, y]) => [+(x / D.W).toFixed(4), +(y / D.H).toFixed(4)]);
+      warn.push(rect.mode === 'auto' ? 'найден лист — перспектива исправлена; пропорции по снимку приблизительны, «≈ измерено» проверь' : 'перспектива исправлена по углам, указанным вручную'); }
+    else { rect.mode = 'none'; warn.push('углы листа заданы неверно — снимок разобран без исправления'); }
+  }
+  const k = D.k, srcW = D.srcW, srcH = D.srcH;
+  // 3–4) выровнять освещение (тени, виньетка); OCR читает выровненную картинку
+  flatten(g, W, H);
+  { const t = grayCanvas(g, W, H, 480); rect.after = t.toDataURL('image/jpeg', 0.7); t.width = t.height = 0; }   // что получилось — показать человеку
+  const cv = grayCanvas(g, W, H);
   let words = env.ocr ? phrases(await ocrWords(cv, env.ocr)) : [];
   if (!env.ocr) warn.push('надписи не распознавались — размеры нужно ввести вручную');
   // второй проход с русским словарём — только для русских слов («Толщина», «Глубина», «Сквозное», «Фаска»…):
@@ -281,6 +349,10 @@ export async function importRaster(blob, env) {
     const Q = rdp(P, 1.5);
     for (let i = 1; i < Q.length; i++) { const [a, b] = [Q[i - 1], Q[i]]; if (Math.hypot(b[0] - a[0], b[1] - a[1]) >= 4) segs.push({ x1: a[0], y1: H - a[1], x2: b[0], y2: H - b[1], src: 'raster' }); }
   }
+  // толщина линий: по ГОСТ 2.303 линия контура (s) толще размерных и выносных (s/3…s/2) — помогает отличить контур
+  // детали от прямоугольника из размерной и выносных линий (на фото они срастаются в «рамку» вокруг детали)
+  const inkT = otsu(g);
+  for (const sg of segs) sg.w = strokeWidth(g, W, H, inkT, sg);
   // маленькое кольцо без осевых линий через центр — скорее буква «о»/«0», чем отверстие
   // (осевая выходит за окружность с обеих сторон; косая черта знака «Ø» — почти нет)
   const small = Math.max(20, 1.2 * hMed), mark = c => segs.some(s => {
@@ -299,5 +371,6 @@ export async function importRaster(blob, env) {
     for (const t of texts) [t.x, t.y] = R(t.x, t.y);
     warn.push(`снимок наклонён на ${(skew * 180 / Math.PI).toFixed(1)}° — выровнен по линиям чертежа`);
   }
-  return { units: 'px', skewDeg: +(skew * 180 / Math.PI).toFixed(2), segs, circles: C1, texts, image: { W, H, k, srcW, srcH }, warnings: warn };
+  cv.width = cv.height = 0;
+  return { units: 'px', skewDeg: +(skew * 180 / Math.PI).toFixed(2), segs, circles: C1, texts, image: { W, H, k, srcW, srcH }, rect, warnings: warn };
 }

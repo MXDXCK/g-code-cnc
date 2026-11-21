@@ -1310,14 +1310,16 @@ function plateObservations(txt){
 const plateUnmatchedText=a=>[...a.unassigned.map(u=>u.text),...a.dims.filter(d=>d.status==='unassociated'&&!a.unassigned.some(u=>u.id===d.textId)).map(d=>d.text)];
 const plateUnmatched=a=>plateUnmatchedText(a).length;
 /** Прочитать чертёж любого вида. Возвращает наблюдения (не подтверждения) и сведения о привязке размеров. */
-async function plateRead(file,say){
+async function plateRead(file,say,opt={}){
  const P=await import('./src/drawing/pipeline.js'),kind=P.kindOf(file);
  if(!kind)throw Error('Нужен файл DXF, PDF или фото (JPG, PNG)');
  if(file.size>(kind==='dxf'?5:25)*1024*1024)throw Error(kind==='dxf'?'Файл DXF больше 5 МБ':'Файл больше 25 МБ');
  const env={at:window.__at,status:say,pdfjs:async()=>(await import('./src/drawing/import-pdf.js')).loadPdfjs(pdfLocal()),
   ocr:()=>window.__fresaOcrWorker({tessedit_pageseg_mode:'11'}),
   // второй проход с русским словарём — только русские слова надписей (числа и Ø — из основного прохода), см. combineRu
-  ocrRu:()=>window.__fresaOcrWorker({tessedit_pageseg_mode:'11'},null,'rus+eng')};
+  ocrRu:()=>window.__fresaOcrWorker({tessedit_pageseg_mode:'11'},null,'rus+eng'),
+  // перспектива фото: не задано — искать лист; null — не исправлять; [[x,y]×4] в долях кадра — углы, поставленные человеком
+  ...('rect' in opt?{rect:opt.rect}:{})};
  if(kind==='dxf'){
   const text=await file.text(),base=plateObservations(text);let r=null;
   try{r=await P.readDrawing(file,{...env,text});}catch(e){}
@@ -1327,7 +1329,7 @@ async function plateRead(file,say){
   return {...base,features:a?a.features:[],unmatched:a?plateUnmatched(a):base.unmatched,unmatchedText:a?plateUnmatchedText(a):[],kind,assoc:a,view:r&&r.d,warnings:r?r.warnings:[]};
  }
  const r=await P.readDrawing(file,env),a=r.a;
- if(!a.holes.length&&!a.features.length)throw Error('На чертеже не найдены ни окружности, ни карманы, ни пазы'+(r.vector?'':'. Сфотографируй ровнее и крупнее, без теней и перспективы'));
+ if(!a.holes.length&&!a.features.length)throw Object.assign(Error('На чертеже не найдены ни окружности, ни карманы, ни пазы'+(r.vector?'':'. Поправь углы листа ниже или сфотографируй ровнее и крупнее, без теней')),{rect:r.d&&r.d.rect});
  if(a.holes.length>60)throw Error(`Окружностей слишком много для прототипа: ${a.holes.length} (до 60)`);
  const observations=a.holes.map((h,i)=>({id:'circle-'+(i+1),type:'Circle',status:'observed',units:a.units,geom:{cx:h.du.cx,cy:h.du.cy,r:h.du.r},
   source:{by:kind},dims:{x:h.x,y:h.y,d:h.d},conflict:h.status==='conflict'}));
@@ -1662,17 +1664,18 @@ function plateErr(e){
 function bindPlate(){
  const input=$('#plateFile'),review=$('#plateReview'),status=$('#plateLoadStatus');
  let sequence=0;
- input.onchange=async()=>{
-  const token=++sequence,file=input.files[0];
+ const load=async(file,opt={})=>{
+  const token=++sequence;
   review.replaceChildren();status.textContent='';
   if(!file)return;
   const current=()=>token===sequence&&input.isConnected&&$('#sheet').classList.contains('on');
   try{
    status.textContent='Читаю чертёж…';
-   const data=await plateRead(file,m=>{if(current())status.textContent=m;});
+   const data=await plateRead(file,m=>{if(current())status.textContent=m;},opt);
    if(!current())return;
    data.file=file;
-   review.innerHTML=plateForm(data)+plateAIBox();
+   review.innerHTML=plateRectBox(data)+plateForm(data)+plateAIBox();
+   bindPlateRect(data,o=>load(file,o));
    bindPlateAI(data);
    const form=$('#plateForm'),validation=$('#plateValidation'),button=form.querySelector('button[type=submit]');
    const redraw=()=>plateDraw($('#plateCv'),data,i=>form.elements['ok'+i].checked?'ok':form.elements['cpk'+i].checked?'cpk':form.elements['skip'+i].checked?'skip':'',
@@ -1750,8 +1753,40 @@ function bindPlate(){
    };
    status.textContent=file.name;
    redraw();check();
-  }catch(e){if(current())status.textContent=e.message;}
+  }catch(e){if(current()){status.textContent=e.message;
+   // фото не разобралось: дать поставить углы листа вручную (если лист был найден неверно) или разобрать без исправления
+   if(e.rect)review.innerHTML=plateRectBox({view:{rect:e.rect}}),bindPlateRect({view:{rect:e.rect}},o=>load(file,o));}}
  };
+ input.onchange=()=>load(input.files[0]);
+}
+/** Лист и перспектива (фото): миниатюра исходника с четырьмя углами, которые можно перетащить, и результат исправления. */
+function plateRectBox(data){
+ const R=data.view&&data.view.rect;if(!R||!R.thumb)return '';
+ const msg=R.mode==='auto'?'Лист найден автоматически — перспектива исправлена.':R.mode==='manual'?'Перспектива исправлена по углам, которые поставил ты.':'Лист на фоне не найден'+(R.why?' ('+esc(R.why)+')':'')+' — снимок разобран как есть.';
+ return `<div class="card" id="plateRect"><h3>Лист и перспектива</h3>
+  <p class="hint">${msg} Исходное фото не меняется. Если синие углы стоят не на углах листа (или рамки чертежа) — перетащи их пальцем и нажми «Пересчитать». Размеры «по размеру» всё равно берутся из надписей; «≈ измерено» после исправления — приблизительно.</p>
+  <div class="grid"><div><p class="hint">Снимок и углы</p><canvas id="plateRectCv" style="width:100%;touch-action:none;border-radius:8px;background:#222"></canvas></div>
+  <div><p class="hint">После исправления</p>${R.after?`<img id="plateRectAfter" src="${R.after}" alt="исправленный снимок" style="width:100%;border-radius:8px">`:''}</div></div>
+  <div class="row"><button type="button" class="btn s" id="plateRectApply">Пересчитать по этим углам</button><button type="button" class="btn s" id="plateRectNone">Без исправления</button>${R.mode!=='auto'?'<button type="button" class="btn s" id="plateRectAuto">Найти лист сам</button>':''}</div></div>`;
+}
+function bindPlateRect(data,reload){
+ const R=data.view&&data.view.rect,cv=$('#plateRectCv');if(!R||!cv)return;
+ let Q=(R.quad||[[0.02,0.02],[0.98,0.02],[0.98,0.98],[0.02,0.98]]).map(p=>[...p]),drag=-1;
+ const im=new Image();
+ const draw=()=>{const c=cv.getContext('2d'),W=cv.width,H=cv.height;c.drawImage(im,0,0,W,H);
+  c.strokeStyle='#2f7fd8';c.lineWidth=Math.max(2,W/200);c.beginPath();Q.forEach(([x,y],i)=>i?c.lineTo(x*W,y*H):c.moveTo(x*W,y*H));c.closePath();c.stroke();
+  const r=Math.max(8,W/30);Q.forEach(([x,y],i)=>{c.fillStyle=i===drag?'#ffc400':'rgba(47,127,216,.85)';c.beginPath();c.arc(x*W,y*H,r,0,7);c.fill();});
+  cv.dataset.quad=JSON.stringify(Q.map(p=>p.map(v=>+v.toFixed(4))));};
+ im.onload=()=>{cv.width=im.naturalWidth;cv.height=im.naturalHeight;draw();};im.src=R.thumb;
+ const pos=e=>{const b=cv.getBoundingClientRect();return [Math.max(0,Math.min(1,(e.clientX-b.left)/b.width)),Math.max(0,Math.min(1,(e.clientY-b.top)/b.height))];};
+ cv.onpointerdown=e=>{const [x,y]=pos(e),b=cv.getBoundingClientRect();let best=-1,bd=40;
+  Q.forEach(([u,v],i)=>{const d=Math.hypot((u-x)*b.width,(v-y)*b.height);if(d<bd){bd=d;best=i;}});
+  if(best>=0){drag=best;cv.setPointerCapture(e.pointerId);e.preventDefault();draw();}};
+ cv.onpointermove=e=>{if(drag<0)return;Q[drag]=pos(e);draw();};
+ cv.onpointerup=cv.onpointercancel=()=>{drag=-1;draw();};
+ $('#plateRectApply').onclick=()=>reload({rect:Q.map(p=>[...p])});
+ $('#plateRectNone').onclick=()=>reload({rect:null});
+ if($('#plateRectAuto'))$('#plateRectAuto').onclick=()=>reload({});
 }
 /* ---------- ИИ-помощник в «По чертежу» (необязательно; по умолчанию выключен) ---------- */
 // Ответ модели — только подсказки под полями: ничего не подставляется, всё сверяется с рисунком (src/ai/validate.js).

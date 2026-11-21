@@ -17,7 +17,8 @@ export function kindOf(file) {
  * @param {File|Blob} file
  * @param {{at:object, pdfjs:()=>Promise<object>, ocr:()=>Promise<object|null>, status?:(s:string)=>void, text?:string}} env
  *   at — автообводка Fresa (window.__at); pdfjs/ocr — загрузчики (по требованию, чтобы не тянуть библиотеки зря);
- *   ocrRu — необязательный загрузчик OCR с русским словарём (второй проход только для русских слов)
+ *   ocrRu — необязательный загрузчик OCR с русским словарём (второй проход только для русских слов);
+ *   rect — перспектива фото: не задано — искать лист, null — не исправлять, [[x,y]×4] в долях кадра — углы от человека
  * @returns {Promise<{kind:string, vector:boolean, d:object, a:object, warnings:string[]}>}
  */
 export async function readDrawing(file, env) {
@@ -27,7 +28,7 @@ export async function readDrawing(file, env) {
   const raster = async blob => {
     say('Распознаю надписи на картинке… (первый раз — до минуты)');
     const ocr = await env.ocr().catch(() => null);
-    try { return await importRaster(blob, { at: env.at, ocr, ocrRu: env.ocrRu }); } finally { if (ocr && ocr.terminate) await ocr.terminate().catch(() => {}); }
+    try { return await importRaster(blob, { at: env.at, ocr, ocrRu: env.ocrRu, rect: env.rect, maxSide: env.maxSide }); } finally { if (ocr && ocr.terminate) await ocr.terminate().catch(() => {}); }
   };
   if (kind === 'dxf') d = importDXF(env.text ?? await file.text());
   else if (kind === 'pdf') {

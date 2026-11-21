@@ -30,6 +30,10 @@ function scanRects(segs, tol, units, skip, take) {
   const ax = s => units === 'px' ? tol : Math.min(tol, Math.max(0.02 * len(s), tol / 2));
   const H = segs.filter(s => Math.abs(s.y2 - s.y1) <= ax(s) && len(s) > tol * 4).sort((a, b) => len(b) - len(a)).slice(0, 40);
   const V = segs.filter(s => Math.abs(s.x2 - s.x1) <= ax(s) && len(s) > tol * 4).sort((a, b) => len(b) - len(a)).slice(0, 40);
+  // для сплошности сторон годятся и короткие куски по оси (на фото сторона у угла рвётся на обрывки)
+  // (только строго по оси: кусок дуги скругления у точки касания идёт под углом 5–15° и не должен удлинять сторону)
+  const shortOk = (d, s) => len(s) > 4 * tol ? d <= ax(s) : units === 'px' && len(s) > tol && d <= 0.06 * len(s);
+  const Hs = segs.filter(s => shortOk(Math.abs(s.y2 - s.y1), s)), Vs = segs.filter(s => shortOk(Math.abs(s.x2 - s.x1), s));
   const uniq = (a) => a.sort((x, y) => x - y).filter((v, i, b) => !i || v - b[i - 1] > tol);
   const xs = uniq(V.map(s => (s.x1 + s.x2) / 2)), ys = uniq(H.map(s => (s.y1 + s.y2) / 2));
   const run = (list, axis, at, a, b) => {                         // лучший непрерывный участок стороны на [a,b] (разрыв ≤ tol)
@@ -51,7 +55,16 @@ function scanRects(segs, tol, units, skip, take) {
     const runs = []; for (const [p, q] of iv) { const L = runs[runs.length - 1]; if (L && (p <= L[1] + tol || p <= L[1] + 5 * tol && crossed((L[1] + p) / 2))) L[1] = Math.max(L[1], q); else runs.push([p, q]); }
     // выносная линия, продолжающая сторону с зазором, не должна «удлинять» контур — поэтому берётся лучший непрерывный участок
     let best = null; for (const [p, q] of runs) { const c = Math.max(0, Math.min(q, b) - Math.max(p, a)); if (!best || c > best.c) best = { c, p: Math.max(p, a), q: Math.min(q, b), o0: a - p, o1: q - b }; }
-    return best && best.c > 0 ? { g0: best.p - a, g1: b - best.q, o0: best.o0, o1: best.o1 } : null;
+    if (!best || !(best.c > 0)) return null;
+    // фото: у самого угла сторону может «съесть» наклонная линия-выноска, проходящая через угол (скелет отдаёт кусок ей).
+    // Короткий хвост (≤ 5 допусков) достраивается, только если наклонная линия действительно проходит через этот разрыв
+    const slantIn = (u, v) => segs.some(o => { const [dx, dy] = dir(o), k = axis === 'h' ? Math.abs(dy) : Math.abs(dx); if (!(k > 0.3 && k < 0.99)) return false;
+      for (let t = 0; t <= 1; t += 0.25) { const m = u + (v - u) * t, q = axis === 'h' ? ptSeg(m, at, o) : ptSeg(at, m, o); if (q.d <= tol && q.u > -0.02 && q.u < 1.02) return true; } return false; });
+    if (units === 'px') {
+      if (b - best.q > tol && b - best.q <= 5 * tol && slantIn(best.q, b)) best.q = b;
+      if (best.p - a > tol && best.p - a <= 5 * tol && slantIn(a, best.p)) best.p = a;
+    }
+    return { g0: best.p - a, g1: b - best.q, o0: best.o0, o1: best.o1 };
   };
   const onLine = (x, y) => segs.some(o => ptSeg(x, y, o).d <= tol * 1.5 && ptSeg(x, y, o).u >= -0.05 && ptSeg(x, y, o).u <= 1.05);
   // угол: оба зазора малы — острый; равны — скругление (точка на дуге под 45°) или фаска (середина среза)
@@ -80,7 +93,7 @@ function scanRects(segs, tol, units, skip, take) {
   for (let i = 0; i < xs.length; i++) for (let j = i + 1; j < xs.length; j++) for (let k = 0; k < ys.length; k++) for (let l = k + 1; l < ys.length; l++) {
     const [x0, x1, y0, y1] = [xs[i], xs[j], ys[k], ys[l]], area = (x1 - x0) * (y1 - y0);
     if (skip && skip(area)) continue;
-    const B = run(H, 'h', y0, x0, x1), T = run(H, 'h', y1, x0, x1), Lf = run(V, 'v', x0, y0, y1), R = run(V, 'v', x1, y0, y1);
+    const B = run(Hs, 'h', y0, x0, x1), T = run(Hs, 'h', y1, x0, x1), Lf = run(Vs, 'v', x0, y0, y1), R = run(Vs, 'v', x1, y0, y1);
     if (!B || !T || !Lf || !R) continue;
     const w = x1 - x0, h = y1 - y0, sd = Math.min(w, h);
     const C = [corner('ll', B.g0, Lf.g0, x0, y0, 1, 1, B.o0, Lf.o0), corner('lr', B.g1, R.g0, x1, y0, -1, 1, B.o1, R.o0),
@@ -102,9 +115,17 @@ export function findRects(segs, tol, units = 'mm') { const out = []; scanRects(s
  */
 export function findOutline(segs, circles, tol, units = 'mm') {
   let best = null;
-  scanRects(segs, tol, units, area => best && area <= best.area * 0.5, r => {
+  // фото: у отрезков есть толщина линии (w). Сторона из тонких линий (размерная, выносная) — скорее «рамка» размеров, чем контур
+  const W = segs.filter(s => s.w > 0 && len(s) > 10 * tol).map(s => [s.w, len(s)]).sort((a, b) => a[0] - b[0]);
+  let thick = 0; if (W.length >= 4) { const tot = W.reduce((t, x) => t + x[1], 0); let acc = 0; for (const [w, l] of W) { acc += l; if (acc >= 0.8 * tot) { thick = w; break; } } }
+  const sideW = (axis, at, a, b) => { let t = 0, n = 0; for (const s of segs) { if (!(s.w > 0)) continue;
+    const on = axis === 'h' ? Math.abs(s.y1 - at) <= tol && Math.abs(s.y2 - at) <= tol : Math.abs(s.x1 - at) <= tol && Math.abs(s.x2 - at) <= tol; if (!on) continue;
+    const p = axis === 'h' ? Math.max(a, Math.min(s.x1, s.x2)) : Math.max(a, Math.min(s.y1, s.y2)), q = axis === 'h' ? Math.min(b, Math.max(s.x1, s.x2)) : Math.min(b, Math.max(s.y1, s.y2));
+    if (q > p) { t += s.w * (q - p); n += q - p; } } return n ? t / n : thick; };
+  const thin = r => thick >= 3 ? [sideW('h', r.y0, r.x0, r.x1), sideW('h', r.y1, r.x0, r.x1), sideW('v', r.x0, r.y0, r.y1), sideW('v', r.x1, r.y0, r.y1)].filter(w => w < 0.65 * thick).length : 0;
+  scanRects(segs, tol, units, area => best && area <= best.area * 0.3, r => {
     const inside = circles.filter(c => c.cx > r.x0 && c.cx < r.x1 && c.cy > r.y0 && c.cy < r.y1).length;
-    const score = r.area * (circles.length && inside === circles.length ? 1 : 0.1);
+    const score = r.area * (circles.length && inside === circles.length ? 1 : 0.1) * Math.pow(0.3, thin(r));
     if (!best || score > best.score) best = { ...r, score, inside };
   });
   // прямоугольник, внутри которого нет всех найденных отверстий, — скорее полоса между размерными линиями, чем деталь.
