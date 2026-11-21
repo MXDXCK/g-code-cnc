@@ -9,7 +9,8 @@ os.makedirs(out, exist_ok=True)
 from paddleocr import PaddleOCR
 DET = os.environ.get('PADDLE_DET')   # PP-OCRv5_mobile_det — мобильный детектор (как на телефоне); по умолчанию — серверный
 ocr = PaddleOCR(use_doc_orientation_classify=False, use_doc_unwarping=False, use_textline_orientation=True, lang='ru',
-                device='cpu', enable_mkldnn=False, **({'text_detection_model_name': DET} if DET else {}))   # oneDNN на раннере GitHub падает (NotImplementedError ConvertPirAttribute)
+                device='cpu', enable_mkldnn=False, **({'text_detection_model_name': DET} if DET else {}),
+                **({'text_recognition_model_name': os.environ['PADDLE_REC']} if os.environ.get('PADDLE_REC') else {}))   # oneDNN на раннере GitHub падает (NotImplementedError ConvertPirAttribute)
 rows = []
 for img in sorted(glob.glob(os.path.join(DRAW, '*', 'drawing.png')) + glob.glob(os.path.join(DRAW, '*', 'plate.png')) + glob.glob(os.path.join(DRAW, '*', 'scan.jpg'))):
     E = json.load(open(os.path.join(os.path.dirname(img), 'expected.json'), encoding='utf-8'))
