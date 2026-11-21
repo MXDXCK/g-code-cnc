@@ -57,7 +57,8 @@ extern "C" char * fresa_run(fresa_llm * h, const unsigned char * img, size_t img
     int n = llama_chat_apply_template(tmpl, &msg, 1, true, buf.data(), (int) buf.size());
     if (n > (int) buf.size()) { buf.resize(n + 1); n = llama_chat_apply_template(tmpl, &msg, 1, true, buf.data(), (int) buf.size()); }
     std::string formatted = n > 0 ? std::string(buf.data(), n) : content;
-    mtmd_input_text txt; txt.text = formatted.c_str(); txt.add_special = true; txt.parse_special = true;
+    // b12420: у текста есть длина (text_len) — без неё в запрос попадал мусор из памяти (найдено проверкой на ПК, 21.11)
+    mtmd_input_text txt{}; txt.text = formatted.c_str(); txt.text_len = formatted.size(); txt.add_special = true; txt.parse_special = true;
     mtmd_input_chunks * chunks = mtmd_input_chunks_init();
     const mtmd_bitmap * bmps[] = { bmp };
     std::string out; char * res = nullptr;

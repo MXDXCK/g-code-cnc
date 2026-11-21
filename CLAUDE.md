@@ -36,3 +36,7 @@ Fresa — G-код для фрезерных станков с ЧПУ (Fanuc 0i-
 - Эталонные чертежи и матрица распознавания — `tests/fixtures/drawings`, `docs/DRAWING_TEST_MATRIX.md`. Жёсткое правило: ни одного неверного значения «по размеру».
 - Тестовые сборки APK/EXE (`build-check.yml`) — отдельное приложение `app.fresa.cnc.test`, ничего не публикуется (`docs/TEST_BUILD.md`).
 - Замер моделей ИИ — `ai-bench.yml` (только для разработки).
+- WebKit в эмуляции iPhone 17 — проект `webkit-iphone` (`WEBKIT=1`, только CI): не настоящий Safari.
+- Тестовая веб-версия для iPhone — `tools/build-test-web.mjs` + `deploy/test-web/` (отдельный адрес, `docs/TEST_WEB_IPHONE.md`).
+- Android ИИ — прототип только в тестовой сборке (`android/ai`, `src/beta`, `android-ai.yml`). Модель — не в APK, только по кнопке.
+- Свои чертежи владельца — только вне git (`tests/fixtures/private/README.md`).
