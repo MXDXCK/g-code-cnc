@@ -28,3 +28,4 @@ _site/
 _site-test/
 __pycache__/
 android/ai/llama.cpp/
+android/app/src/beta/jniLibs/
