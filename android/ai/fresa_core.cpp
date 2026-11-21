@@ -50,7 +50,9 @@ extern "C" char * fresa_run(fresa_llm * h, const unsigned char * img, size_t img
     // шаблон чата модели: сообщение пользователя = метка картинки + вопрос
     std::string content = std::string(mtmd_default_marker()) + "\n" + prompt;
     llama_chat_message msg{ "user", content.c_str() };
-    const char * tmpl = llama_model_chat_template(h->model, nullptr);
+    // Qwen3-VL — формат ChatML. Встроенный в модель шаблон (Jinja) старая функция llama_chat_apply_template не понимает:
+    // без шаблона модель сразу заканчивала ответ (пустой ответ — найдено проверкой на ПК, 21.11)
+    const char * tmpl = "chatml";
     std::vector<char> buf(content.size() + 1024);
     int n = llama_chat_apply_template(tmpl, &msg, 1, true, buf.data(), (int) buf.size());
     if (n > (int) buf.size()) { buf.resize(n + 1); n = llama_chat_apply_template(tmpl, &msg, 1, true, buf.data(), (int) buf.size()); }
