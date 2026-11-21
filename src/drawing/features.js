@@ -19,7 +19,7 @@ function ptSeg(px, py, s) {
  * @returns {{pockets:Array, slots:Array}}
  */
 export function findFeatures(segs, outline, tol, findRects) {
-  if (!outline) return { pockets: [], slots: [] };
+  if (!outline) return { pockets: [], slots: [], rslots: [] };
   const m = 3 * tol, inside = (x, y) => x > outline.x0 + m && x < outline.x1 - m && y > outline.y0 + m && y < outline.y1 - m;
   const inner = segs.filter(s => inside(s.x1, s.y1) && inside(s.x2, s.y2));
   const onLine = (x, y) => inner.some(o => { const q = ptSeg(x, y, o); return q.d <= tol * 1.5 && q.u >= -0.05 && q.u <= 1.05; });
@@ -50,7 +50,41 @@ export function findFeatures(segs, outline, tol, findRects) {
       slots.push({ ax, a, b, mid, w });
     }
   }
-  return { pockets: P, slots };
+  // 3) пазы под углом (не по осям): две параллельные равные стороны под одним углом + полуокружности на торцах
+  const rslots = [];
+  const D0 = inner.filter(s => len(s) > tol * 3).map(s => { let a = Math.atan2(s.y2 - s.y1, s.x2 - s.x1); if (a <= -Math.PI / 2) a += Math.PI; if (a > Math.PI / 2) a -= Math.PI; return { s, a }; })
+    .filter(({ a }) => { const m = Math.abs(a) % (Math.PI / 2); return Math.min(m, Math.PI / 2 - m) > 1.5 * Math.PI / 180; });
+  // сторона паза бывает разрезана выносной или осевой линией (на фото — ещё и на куски): склеить куски на одной прямой
+  const D = [], used = new Set();
+  for (let i = 0; i < D0.length; i++) {
+    if (used.has(i)) continue; const a = D0[i].a, ux = Math.cos(a), uy = Math.sin(a), off = s => -s.x1 * uy + s.y1 * ux, o0 = off(D0[i].s);
+    const G = D0.map((d, j) => j).filter(j => !used.has(j) && (() => { let da = Math.abs(D0[j].a - a); da = Math.min(da, Math.PI - da); return da < 1.5 * Math.PI / 180 && Math.abs(off(D0[j].s) - o0) <= tol; })());
+    const iv = G.map(j => { const s = D0[j].s, p = s.x1 * ux + s.y1 * uy, q = s.x2 * ux + s.y2 * uy; return [Math.min(p, q), Math.max(p, q), j]; }).sort((x, y) => x[0] - y[0]);
+    let cur = null; const flush = () => { if (cur && cur[1] - cur[0] > tol * 4) { const nx = -uy, ny = ux; D.push({ a, s: { x1: cur[0] * ux + o0 * nx, y1: cur[0] * uy + o0 * ny, x2: cur[1] * ux + o0 * nx, y2: cur[1] * uy + o0 * ny } }); } };
+    for (const [p, q, j] of iv) { used.add(j); if (cur && p <= cur[1] + 8 * tol) cur[1] = Math.max(cur[1], q); else { flush(); cur = [p, q]; } }
+    flush();
+  }
+  for (let i = 0; i < D.length; i++) for (let j = i + 1; j < D.length; j++) {
+    let da = Math.abs(D[i].a - D[j].a); da = Math.min(da, Math.PI - da); if (da > 1.5 * Math.PI / 180) continue;
+    const a = (D[i].a + D[j].a) / 2, ux = Math.cos(a), uy = Math.sin(a), nx = -uy, ny = ux, si = D[i].s, sj = D[j].s;
+    const pr = (x, y) => [x * ux + y * uy, x * nx + y * ny];
+    const [p1, q1] = [pr(si.x1, si.y1), pr(si.x2, si.y2)], [p2, q2] = [pr(sj.x1, sj.y1), pr(sj.x2, sj.y2)];
+    const a1 = Math.min(p1[0], q1[0]), b1 = Math.max(p1[0], q1[0]), a2 = Math.min(p2[0], q2[0]), b2 = Math.max(p2[0], q2[0]);
+    const n1 = (p1[1] + q1[1]) / 2, n2 = (p2[1] + q2[1]) / 2, w = Math.abs(n2 - n1), r = w / 2, nm = (n1 + n2) / 2;
+    const tE = Math.max(2 * tol, 0.15 * w);                                   // на фото концы сторон у дуг неточны
+    if (!near(a1, a2, tE) || !near(b1, b2, tE)) continue;
+    if (w < tol * 4 || (b1 + b2) / 2 - (a1 + a2) / 2 < tol * 2) continue;
+    const at = (t, v) => [t * ux + v * nx, t * uy + v * ny];                 // из координат «вдоль, поперёк» в x, y
+    const arcOK = (c, sg) => [45, 90, 135].every(deg => { const th = deg * Math.PI / 180, [x, y] = at(c + sg * r * Math.sin(th), nm - r * Math.cos(th)); return onLine(x, y); });
+    // центр торца: где дуга действительно проходит через точки на 45°, 90°, 135° (ищем около концов сторон)
+    const endC = (c0, sg) => { let best = null; for (let d = 0; d <= tE; d += tol / 2) for (const c of [c0 + d, c0 - d]) if (arcOK(c, sg)) { best = c; break; } return best; };
+    const sa = endC((a1 + a2) / 2, -1), sb = endC((b1 + b2) / 2, 1);
+    if (sa == null || sb == null) continue;
+    const c1 = at(sa, nm), c2 = at(sb, nm);
+    if (rslots.some(o => Math.hypot(o.c1[0] - c1[0], o.c1[1] - c1[1]) < 2 * tol && Math.hypot(o.c2[0] - c2[0], o.c2[1] - c2[1]) < 2 * tol)) continue;
+    rslots.push({ c1, c2, w, ang: a * 180 / Math.PI });
+  }
+  return { pockets: P, slots, rslots };
 }
 
 /** Опорные точки элементов по оси: [{axis:'x'|'y', at, id, feat, role}] (at — координата рисунка). */
@@ -67,6 +101,12 @@ export function keypoints(feats) {
       { axis: A, at: s.a - r, id: f + ':e1', feat: f, role: 'край торца 1' }, { axis: A, at: s.b + r, id: f + ':e2', feat: f, role: 'край торца 2' },
       { axis: B, at: s.mid - r, id: f + ':s0', feat: f, role: 'сторона 1' }, { axis: B, at: s.mid + r, id: f + ':s1', feat: f, role: 'сторона 2' },
       { axis: B, at: s.mid, id: f + ':m', feat: f, role: 'ось паза' });
+  });
+  (feats.rslots || []).forEach((s, i) => {
+    const f = 'rs' + i, cx = (s.c1[0] + s.c2[0]) / 2, cy = (s.c1[1] + s.c2[1]) / 2;
+    K.push({ axis: 'x', at: cx, id: f + ':cx', feat: f, role: 'центр паза X' }, { axis: 'y', at: cy, id: f + ':cy', feat: f, role: 'центр паза Y' },
+      { axis: 'x', at: s.c1[0], id: f + ':c1x', feat: f, role: 'центр торца 1 X' }, { axis: 'y', at: s.c1[1], id: f + ':c1y', feat: f, role: 'центр торца 1 Y' },
+      { axis: 'x', at: s.c2[0], id: f + ':c2x', feat: f, role: 'центр торца 2 X' }, { axis: 'y', at: s.c2[1], id: f + ':c2y', feat: f, role: 'центр торца 2 Y' });
   });
   return K;
 }

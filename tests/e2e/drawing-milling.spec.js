@@ -342,3 +342,52 @@ test('фаска по карману №03 после кармана; запре
   await sim(page);
   expectChamfer(await chamferProfile(page, 40, 30, -1), 1, 0.12);           // стенка кармана x = 30, металл слева
 });
+
+/* ---------- паз под углом → «Карман овальный» с углом ---------- */
+// №11: пластина 100×60, паз 10×40 под 30°, центр (50, 30) по размерам 15+35 и 15+15; угол, L и W — по рисунку (≈)
+const RS = { cx: 50, cy: 30, ang: 30, l: 40, w: 10 };
+const toAxis = (x, y) => { const a = RS.ang * Math.PI / 180, u = [Math.cos(a), Math.sin(a)], dx = x - RS.cx, dy = y - RS.cy; return [dx * u[0] + dy * u[1], -dx * u[1] + dy * u[0]]; };
+const axisDist = (x, y) => { const [t, v] = toAxis(x, y), h = (RS.l - RS.w) / 2; return Math.hypot(Math.max(0, Math.abs(t) - h), v); };   // до отрезка оси паза
+const P = (t, v) => { const a = RS.ang * Math.PI / 180; return [RS.cx + t * Math.cos(a) - v * Math.sin(a), RS.cy + t * Math.sin(a) + v * Math.cos(a)]; };
+for (const file of ['drawing.dxf', 'drawing.pdf', 'drawing.png']) test(`паз под углом 30° №11 (${file}): центр по размерам, угол ≈ измерен; траектория внутри паза, 3D`, async ({ page }) => {
+  test.setTimeout(150000);
+  const errors = await prepare(page, { x: 100, y: 60, z: 10 });
+  await page.locator('#plateFile').setInputFiles(fixture('drawings', '11-rotated-slot', file));
+  await expect(page.locator('#plateForm fieldset')).toHaveCount(2, { timeout: 140000 });
+  await f(page, 'zero').selectOption('part'); await f(page, 'skip0').check();
+  await expect(f(page, 'fx0')).toHaveValue('50'); await expect(f(page, 'fy0')).toHaveValue('30');
+  await expect(page.locator('#plateFSrc0')).toContainText('измерено по рисунку — проверь');
+  const g = +(await f(page, 'fg0').inputValue()); expect(Math.abs(g - 30)).toBeLessThan(1);          // измерено, не подставлено «по размеру»
+  // человек сверяет с надписью «Паз 10, L40, 30°» и вводит точные значения
+  await f(page, 'fa0').fill('40'); await f(page, 'fb0').fill('10'); await f(page, 'fg0').fill('30'); await f(page, 'fz0').fill('4');
+  await f(page, 'fk0').selectOption('mill');
+  await millSetup(page, 'em8', '1');
+  const r = await genCode(page);
+  expect(r.ops).toEqual([{ type: 'pocketOval', cx: 50, cy: 30, l: 40, w: 10, ang: 30, depth: 4, step: 1, over: 45 }]);
+  expect(r.errs).toEqual([]);
+  // все точки резания фрезы Ø8 — не дальше 5 − 4 = 1 мм от оси паза; глубина 4
+  const cut = r.segs.filter(s => s.t === 32 && !s.r).flatMap(s => [s.a, s.b]).filter(p => p.z < 0);
+  expect(cut.length).toBeGreaterThan(10);
+  expect(Math.max(...cut.map(p => axisDist(p.x, p.y)))).toBeLessThanOrEqual(1.001);
+  expect(Math.min(...cut.map(p => p.z))).toBe(-4);
+  // траектория доходит до торцов: центр фрезы на оси у торца — на 15 − 0 … (L−W)/2 = 15 от центра
+  expect(Math.max(...cut.map(p => Math.abs(toAxis(p.x, p.y)[0])))).toBeGreaterThan(14.9);
+  if (!THREE.real) return;
+  const H = await sim(page);
+  const [mid, end1, end2, wallIn, wallOut, endOut, along] = await H([P(0, 0), P(-15, 0), P(15, 0), P(5, 4.3), P(5, 5.7), P(20.7, 0), P(0, -4.3)]);
+  expect([mid, end1, end2, wallIn, along]).toEqual([-4, -4, -4, -4, -4]);
+  expect([wallOut, endOut]).toEqual([0, 0]);
+  expect(errors).toEqual([]);
+});
+test('паз под углом: границы заготовки считаются с учётом угла; без угла — запрет', async ({ page }) => {
+  await prepare(page, { x: 100, y: 60, z: 10 });
+  await page.locator('#plateFile').setInputFiles(fixture('drawings', '11-rotated-slot', 'drawing.dxf'));
+  await f(page, 'zero').selectOption('part'); await f(page, 'skip0').check();
+  await f(page, 'fa0').fill('40'); await f(page, 'fb0').fill('10'); await f(page, 'fz0').fill('4');
+  await f(page, 'fx0').fill('85'); await f(page, 'fg0').fill('0'); await f(page, 'fk0').selectOption('mill'); await millSetup(page, 'em8', '1');
+  await blocked(page, 'выходит за края заготовки');                      // вдоль X: 85 + 15 + 5 = 105 > 100
+  await f(page, 'fg0').fill('90'); await f(page, 'fk0').selectOption('mill'); await f(page, 'setup').check();
+  await expect(submit(page)).toBeEnabled();                              // поперёк: 85 ± 5, по Y 30 ± 20 — помещается
+  await f(page, 'fg0').fill(''); await f(page, 'fk0').selectOption('mill'); await f(page, 'setup').check();
+  await blocked(page, 'введи угол');
+});

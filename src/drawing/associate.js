@@ -151,6 +151,7 @@ export function associate(inp) {
   // карманы и пазы внутри контура (только геометрия) и их опорные точки для размеров
   const FE = findFeatures(segs, outline, tol, (sg, t) => findRects(sg, t, units)), KP = keypoints(FE);
   const fbox = id => { const [k, i] = [id.slice(0, 2), +id.slice(2)]; if (k === 'pk') return FE.pockets[i];
+    if (k === 'rs') { const q = FE.rslots[i], r = q.w / 2; return { x0: Math.min(q.c1[0], q.c2[0]) - r, x1: Math.max(q.c1[0], q.c2[0]) + r, y0: Math.min(q.c1[1], q.c2[1]) - r, y1: Math.max(q.c1[1], q.c2[1]) + r }; }
     const sl = FE.slots[i], r = sl.w / 2; return sl.ax === 'h' ? { x0: sl.a - r, x1: sl.b + r, y0: sl.mid - r, y1: sl.mid + r } : { x0: sl.mid - r, x1: sl.mid + r, y0: sl.a - r, y1: sl.b + r }; };
   const boxDist = (b, x, y) => Math.hypot(Math.max(b.x0 - x, 0, x - b.x1), Math.max(b.y0 - y, 0, y - b.y1));
 
@@ -404,6 +405,14 @@ export function associate(inp) {
       const m = get(B, f + ':m'), cm = m && m.value != null && !m.conflict ? { value: m.value, source: m.source } : mid(B, f + ':s0', f + ':s1');
       return { id: f, kind: 'slot', du: { ax: sl.ax, a: sl.a, b: sl.b, mid: sl.mid, w: sl.w }, ang: sl.ax === 'h' ? 0 : 90,
         cx: A === 'x' ? cc : cm, cy: A === 'x' ? cm : cc, l: L, w, cc: cl }; }),
+    // паз под углом: центр — по размерам до центра паза (или до центров торцов), длина, ширина и угол — измерены по рисунку
+    // (наклонные размеры и угловые надписи пока не привязываются — значения «≈ измерено», подтверждает человек)
+    ...(FE.rslots || []).map((q, i) => { const f = 'rs' + i, pos = (ax, k) => { const c = get(ax, f + ':c' + ax), e = mid(ax, f + ':c1' + ax, f + ':c2' + ax);
+        return c && c.value != null && !c.conflict ? { value: c.value, source: c.source } : e.value != null ? e : c ? { value: c.value, source: 'measured' } : { value: null, source: 'measured' }; };
+      const L = Math.hypot(q.c2[0] - q.c1[0], q.c2[1] - q.c1[1]);
+      return { id: f, kind: 'slot', rotated: true, du: { c1: q.c1, c2: q.c2, w: q.w }, ang: R3(q.ang), angSource: 'measured',
+        cx: pos('x'), cy: pos('y'), l: { value: Number.isFinite(s) ? R3((L + q.w) * s) : null, source: 'measured' }, w: { value: Number.isFinite(s) ? R3(q.w * s) : null, source: 'measured' },
+        cc: { value: Number.isFinite(s) ? R3(L * s) : null, source: 'measured' } }; }),
   ];
   for (const ft of features) for (const k of ['cx', 'cy', 'w', 'h', 'l']) if (ft[k] && ft[k].conflict) ft[k].value = null;
 

@@ -1390,14 +1390,15 @@ const FEAT_NAME={pocketRect:'Карман прямоугольный',slot:'Па
 function featGuess(data,f,zero){
  const v=q=>q&&q.value!=null&&!q.conflict&&Number.isFinite(+q.value)?+q.value:NaN,du=f.du;
  const a=f.kind==='slot'?v(f.l):v(f.w),b=f.kind==='slot'?v(f.w):v(f.h),r=f.kind==='pocketRect'?v(f.r):NaN;
- if(zero==='dxf'){const cx=f.kind==='slot'?(du.ax==='h'?(du.a+du.b)/2:du.mid):(du.x0+du.x1)/2,cy=f.kind==='slot'?(du.ax==='h'?du.mid:(du.a+du.b)/2):(du.y0+du.y1)/2;return {cx,cy,a,b,r};}
+ if(zero==='dxf'){if(du.c1)return {cx:(du.c1[0]+du.c2[0])/2,cy:(du.c1[1]+du.c2[1])/2,a,b,r};
+  const cx=f.kind==='slot'?(du.ax==='h'?(du.a+du.b)/2:du.mid):(du.x0+du.x1)/2,cy=f.kind==='slot'?(du.ax==='h'?du.mid:(du.a+du.b)/2):(du.y0+du.y1)/2;return {cx,cy,a,b,r};}
  const O=partOrigin(data,zero);if(!O)return {cx:NaN,cy:NaN,a,b,r};
  return {cx:O[0]+v(f.cx),cy:O[1]+v(f.cy),a,b,r};
 }
 function featNote(data,f,zero){
  const s=q=>q&&q.conflict?'⚠ спорно (надпись ≠ рисунок) — введи сам':!q||q.value==null?'нет — введи':q.source==='dimension'?'по размеру':'≈ измерено — проверь';
  const pos=zero==='dxf'?'центр — из файла DXF':!data.assoc||!data.assoc.outline?'центр — контур детали не найден, введи сам':!partOrigin(data,zero)?'центр — положение детали на заготовке неизвестно, введи сам':`центр X: ${s(f.cx)}, Y: ${s(f.cy)}`;
- const sz=f.kind==='slot'?`L: ${s(f.l)} · W: ${s(f.w)} · ${f.ang?'вдоль Y':'вдоль X'}`:`длина: ${s(f.w)} · ширина: ${s(f.h)} · углы: ${f.sharp?'острые на чертеже':'R '+s(f.r)}`;
+ const sz=f.kind==='slot'?`L: ${s(f.l)} · W: ${s(f.w)} · ${f.rotated?'угол ≈ '+nf(f.ang)+'° измерено по рисунку — проверь по чертежу':f.ang?'вдоль Y':'вдоль X'}`:`длина: ${s(f.w)} · ширина: ${s(f.h)} · углы: ${f.sharp?'острые на чертеже':'R '+s(f.r)}`;
  const dt=(data.assoc&&data.assoc.depthTexts||[]).map(t=>'«'+t.text+'»');
  return pos+' · '+sz+(dt.length?' · на чертеже: '+dt.join(', ')+' — глубину введи сам':'');
 }
@@ -1440,7 +1441,7 @@ function plateForm(data){
   ${(data.features||[]).map((f,j)=>{const q=featGuess(data,f,zero);return `<fieldset class="card"><legend>${f.kind==='slot'?'Паз':'Карман'} ${j+1} — ${FEAT_NAME[f.kind]}</legend><div class="grid">
    ${field('fx'+j,'Центр X, мм',plateVal(q.cx))}${field('fy'+j,'Центр Y, мм',plateVal(q.cy))}
    ${field('fa'+j,f.kind==='slot'?'Длина L (по торцам), мм':'Длина по X, мм',plateVal(q.a))}${field('fb'+j,f.kind==='slot'?'Ширина W, мм':'Ширина по Y, мм',plateVal(q.b))}
-   ${f.kind==='pocketRect'?field('fr'+j,'Радиус углов по чертежу, мм',plateVal(q.r)):''}${field('fz'+j,'Глубина, мм')}
+   ${f.kind==='pocketRect'?field('fr'+j,'Радиус углов по чертежу, мм',plateVal(q.r)):''}${f.kind==='slot'?field('fg'+j,'Угол оси паза к оси X, °',plateVal(f.ang||0)):''}${field('fz'+j,'Глубина, мм')}
    </div><p class="hint" id="plateFSrc${j}">${esc(featNote(data,f,zero))}</p>
    <label>Что делать<select name="fk${j}"><option value="">— выбери —</option><option value="mill">${f.kind==='slot'?'Фрезеровать паз (операция «Карман овальный»)':'Фрезеровать карман (операция «Карман прямоугольный»)'}</option>${f.kind==='pocketRect'?'<option value="window">Сквозное окно: обойти изнутри (операция «Контур по элементам»)</option>':''}<option value="skip">Не обрабатывать (это не карман / не обрабатываем)</option></select></label></fieldset>`;}).join('')}
   ${a&&a.outline?outlineSet(data,zero):''}
@@ -1502,10 +1503,12 @@ function plateDraw(cv,data,state=()=>'',fstate=()=>'',ostate=''){
  c.strokeStyle='#9aa3ad';c.lineWidth=1;c.beginPath();for(const s of v.segs||[]){c.moveTo(X(s.x1),Y(s.y1));c.lineTo(X(s.x2),Y(s.y2));}c.stroke();
  const ol=data.assoc&&data.assoc.outline&&data.assoc.outline.du;if(ol){c.strokeStyle=ostate==='mill'?'#1f9d55':'#2f7fd8';c.lineWidth=ostate==='mill'?3:2;c.strokeRect(X(ol.x0),Y(ol.y1),(ol.x1-ol.x0)*sc,(ol.y1-ol.y0)*sc);}
  (data.features||[]).forEach((f,j)=>{const s=fstate(j),col=s==='mill'||s==='window'?'#1f9d55':s==='skip'?'#b0b6be':'#d08700',du=f.du;c.strokeStyle=col;c.lineWidth=2.5;c.beginPath();
-  if(f.kind==='slot'){const r=du.w/2,[ax,bx]=[du.a,du.b];if(du.ax==='h'){c.arc(X(ax),Y(du.mid),r*sc,Math.PI/2,3*Math.PI/2);c.lineTo(X(bx),Y(du.mid+r));c.arc(X(bx),Y(du.mid),r*sc,-Math.PI/2,Math.PI/2);c.closePath();}
+  if(f.kind==='slot'&&du.c1){const r=du.w/2*sc,A=[X(du.c1[0]),Y(du.c1[1])],B=[X(du.c2[0]),Y(du.c2[1])],t=Math.atan2(B[1]-A[1],B[0]-A[0]);   // паз под углом
+   c.arc(B[0],B[1],r,t-Math.PI/2,t+Math.PI/2);c.arc(A[0],A[1],r,t+Math.PI/2,t+3*Math.PI/2);c.closePath();}
+  else if(f.kind==='slot'){const r=du.w/2,[ax,bx]=[du.a,du.b];if(du.ax==='h'){c.arc(X(ax),Y(du.mid),r*sc,Math.PI/2,3*Math.PI/2);c.lineTo(X(bx),Y(du.mid+r));c.arc(X(bx),Y(du.mid),r*sc,-Math.PI/2,Math.PI/2);c.closePath();}
    else{c.arc(X(du.mid),Y(ax),r*sc,0,Math.PI);c.lineTo(X(du.mid-r),Y(bx));c.arc(X(du.mid),Y(bx),r*sc,Math.PI,2*Math.PI);c.closePath();}}
   else c.rect(X(du.x0),Y(du.y1),(du.x1-du.x0)*sc,(du.y1-du.y0)*sc);
-  c.stroke();c.fillStyle=col;c.font='bold 13px system-ui,sans-serif';const lx=f.kind==='slot'?(du.ax==='h'?X(du.b+du.w/2):X(du.mid+du.w/2)):X(du.x1),ly=f.kind==='slot'?(du.ax==='h'?Y(du.mid+du.w/2):Y(du.b+du.w/2)):Y(du.y1);
+  c.stroke();c.fillStyle=col;c.font='bold 13px system-ui,sans-serif';const lx=f.kind==='slot'?(du.c1?X(du.c2[0]+du.w/2):du.ax==='h'?X(du.b+du.w/2):X(du.mid+du.w/2)):X(du.x1),ly=f.kind==='slot'?(du.c1?Y(du.c2[1]+du.w/2):du.ax==='h'?Y(du.mid+du.w/2):Y(du.b+du.w/2)):Y(du.y1);
   c.fillText((f.kind==='slot'?'П':'К')+(j+1),lx+3,ly-3);});
  O.forEach((o,i)=>{const s=state(i),col=s==='ok'?'#1f9d55':s==='cpk'?'#1f9d55':s==='skip'?'#b0b6be':o.conflict?'#d93636':'#d08700';
   c.strokeStyle=col;c.lineWidth=2.5;c.beginPath();c.arc(X(o.geom.cx),Y(o.geom.cy),Math.max(4,o.geom.r*sc),0,2*Math.PI);c.stroke();
@@ -1541,7 +1544,10 @@ function platePlan(form,data){
   if(![cx,cy].every(Number.isFinite)||!(A>0&&B>0&&depth>0))throw Error(`${nm}: введи центр, размеры и глубину (спорные и неизвестные размеры не подставляются)`);
   if(f.kind==='pocketRect'&&!(R>=0))throw Error(`${nm}: введи радиус углов по чертежу (0 — острые)`);
   if(f.kind==='slot'&&A<B)throw Error(`${nm}: длина L меньше ширины W — проверь размеры`);
-  const ang=f.kind==='slot'?f.ang||0:0,hx=(ang===90?B:A)/2,hy=(ang===90?A:B)/2;
+  const ang=f.kind==='slot'?n('fg'+j):0;
+  if(f.kind==='slot'&&!(Number.isFinite(ang)&&Math.abs(ang)<=180))throw Error(`${nm}: введи угол оси паза (−180…180°)`);
+  // габарит паза («стадиона») с учётом угла
+  const ca=Math.abs(Math.cos(ang*Math.PI/180)),sa=Math.abs(Math.sin(ang*Math.PI/180)),hx=f.kind==='slot'?(A-B)/2*ca+B/2:A/2,hy=f.kind==='slot'?(A-B)/2*sa+B/2:B/2;
   if(!inStock(cx-hx,cx+hx,cy-hy,cy+hy))throw Error(`${nm} выходит за края заготовки. Проверь ноль и размеры`);
   if(k==='window'){
    if(!(depth>g.z))throw Error(`${nm}: окно по контуру — только сквозное (глубина больше толщины ${nf(g.z)}). Глухой карман — «Фрезеровать карман»`);
@@ -1685,7 +1691,7 @@ function bindPlate(){
      validation.textContent=W.join(' · ');button.disabled=false;}
     catch(e){validation.textContent=e.message;button.disabled=true;}};
    form.oninput=e=>{
-    const nm=e.target.name,m=/^(?:[xydz]|ok|skip|cpk)(\d+)$/.exec(nm),mf=/^f[xyabrz](\d+)$/.exec(nm);
+    const nm=e.target.name,m=/^(?:[xydz]|ok|skip|cpk)(\d+)$/.exec(nm),mf=/^f[xyabrzg](\d+)$/.exec(nm);
     if(nm==='zero'){data.observations.forEach((o,i)=>{const v=plateGuess(data,o,nm&&e.target.value);form.elements['x'+i].value=plateVal(v[0]);form.elements['y'+i].value=plateVal(v[1]);
      form.elements['ok'+i].checked=form.elements['cpk'+i].checked=false;$('#plateSrc'+i).textContent=plateSrcNote(data,o,e.target.value);});
      (data.features||[]).forEach((f,j)=>{const q=featGuess(data,f,e.target.value);form.elements['fx'+j].value=plateVal(q.cx);form.elements['fy'+j].value=plateVal(q.cy);

@@ -5,7 +5,7 @@
 //    (expected.json: unknownX) — значение «по размеру» для него было бы выдумкой.
 // Запуск: node tests/fixtures/drawings/gen-synth.js   (нужен playwright/Chromium)
 const fs = require('fs'), path = require('path');
-const { SET, svg, dxf, PX } = require('./gen-set');
+const { SET, svg, dxf, PX, rrect, merge } = require('./gen-set');
 const { chromium } = require('playwright');
 
 const VARIANTS = {
@@ -89,6 +89,41 @@ async function distort(p, srcB64, v, seed) {
   await p.setViewportSize({ width: PW * PX, height: PH * PX });
   await p.setContent(`<html><body style="margin:0">${s.replace(`width="${PW}mm" height="${PH}mm"`, `width="${PW * PX}" height="${PH * PX}"`)}</body></html>`);
   await p.screenshot({ path: path.join(dir, 'drawing.png') });
+
+  // 11: паз под углом 30° — центр (50, 30) задан размерами, длина и ширина — по рисунку (наклонные размеры не ставим)
+  {
+    const A = 30 * Math.PI / 180, u = [Math.cos(A), Math.sin(A)], nn = [-u[1], u[0]], C = [50, 30], h = 15, r = 5;
+    const c1 = [C[0] - h * u[0], C[1] - h * u[1]], c2 = [C[0] + h * u[0], C[1] + h * u[1]], P = (c, k) => [c[0] + k * r * nn[0], c[1] + k * r * nn[1]];
+    const S = { id: '11-rotated-slot', name: 'Пластина 100×60, паз 10×40 под углом 30°, отв. Ø8', page: [180, 120], off: [40, 32],
+      geom: { ...merge(rrect(0, 0, 100, 60, 0), { lines: [[...P(c1, 1), ...P(c2, 1)], [...P(c2, -1), ...P(c1, -1)]], arcs: [[...c2, r, 300, 480], [...c1, r, 120, 300]] }),
+        circles: [[15, 15, 4]], axes: [[c1[0] - 8 * u[0], c1[1] - 8 * u[1], c2[0] + 8 * u[0], c2[1] + 8 * u[1]], [C[0] - 3 * nn[0], C[1] - 3 * nn[1], C[0] + 3 * nn[0], C[1] + 3 * nn[1]]] },
+      dims: [
+        { t: 'lin', ax: 'x', a: [0, 0], b: [100, 0], at: -20, text: '100' },
+        { t: 'lin', ax: 'x', a: [0, 0], b: [15, 15], gb: 5, at: -10, text: '15' },
+        { t: 'lin', ax: 'x', a: [15, 15], b: [50, 30], ga: 5, gb: 4, at: -10, text: '35' },
+        { t: 'lin', ax: 'y', a: [0, 0], b: [0, 60], at: -20, text: '60' },
+        { t: 'lin', ax: 'y', a: [0, 0], b: [15, 15], ga: 1, gb: 5, at: -10, text: '15' },
+        { t: 'lin', ax: 'y', a: [15, 15], b: [50, 30], ga: 5, gb: 4, at: -10, text: '15' },
+        { t: 'dia', c: [15, 15], r: 4, ang: 225, to: [-2, 34], text: 'Ø8', left: true },
+      ],
+      texts: [[72, 48, '30°'], [72, 52.5, 'Паз 10, L40']],
+      expected: { plate: { w: 100, h: 60 }, holes: [[15, 15, 8]], rslots: [{ cx: 50, cy: 30, ang: 30, l: 40, w: 10 }] } };
+    const d11 = path.join(__dirname, S.id); fs.mkdirSync(d11, { recursive: true });
+    const s11 = svg(S);
+    fs.writeFileSync(path.join(d11, 'drawing.svg'), s11);
+    fs.writeFileSync(path.join(d11, 'drawing.dxf'), dxf(S, false));
+    fs.writeFileSync(path.join(d11, 'expected.json'), JSON.stringify({
+      schema: 'fresa.drawing-expected/1', name: S.name, units: 'mm', origin: 'левый нижний угол детали', plate: S.expected.plate,
+      holes: S.expected.holes.map(([x, y, dd]) => ({ x, y, d: dd })), rslots: S.expected.rslots, conflict: false,
+      note: 'Центр паза — по размерам 15+35 и 15+15; угол 30°, L40 и W10 — надписью/по рисунку (наклонные размеры не привязываются).', dims: S.dims.map(q => q.text),
+    }, null, 2) + '\n');
+    const [W11, H11] = S.page;
+    await p.setContent(`<html><head><style>@page{size:${W11}mm ${H11}mm;margin:0}html,body{margin:0}</style></head><body>${s11}</body></html>`);
+    await p.pdf({ path: path.join(d11, 'drawing.pdf'), width: W11 + 'mm', height: H11 + 'mm', printBackground: true });
+    await p.setViewportSize({ width: W11 * PX, height: H11 * PX });
+    await p.setContent(`<html><body style="margin:0">${s11.replace(`width="${W11}mm" height="${H11}mm"`, `width="${W11 * PX}" height="${H11 * PX}"`)}</body></html>`);
+    await p.screenshot({ path: path.join(d11, 'drawing.png') });
+  }
 
   // искусственные «фото» №02 и №06
   await p.setContent('<html><body></body></html>');
