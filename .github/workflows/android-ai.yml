@@ -1,0 +1,95 @@
+name: Android ИИ — прототип (только проверки)
+
+# Прототип локальной Vision-модели для ТЕСТОВОЙ сборки Android: обёртка llama.cpp + mtmd (android/ai), мост FresaAI (src/beta).
+# Модель в APK не входит и сама не скачивается. Здесь: 1) размеры и SHA-256 файлов модели; 2) обёртка на ПК с настоящей моделью;
+# 3) обёртка на Android-ЭМУЛЯТОРЕ x86_64 (это не телефон: другой процессор и память). Ничего не публикуется.
+on:
+  push:
+    branches-ignore: [main]
+    paths:
+      - 'android/ai/**'
+      - 'android/app/src/beta/java/**'
+      - '.github/workflows/android-ai.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-ai-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  LLAMA_TAG: b12420
+
+jobs:
+  pins:
+    name: Файлы модели — размер и SHA-256
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tests/ai-bench/check_pins.py
+
+  host:
+    name: Обёртка на ПК (Linux x86_64) с настоящей моделью
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - run: git clone -q --depth 1 --branch $LLAMA_TAG https://github.com/ggml-org/llama.cpp android/ai/llama.cpp
+      - name: Сборка host_test
+        run: |
+          cmake -S android/ai -B build -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF
+          cmake --build build -j 4 --target host_test
+      - id: m
+        run: python3 tests/ai-bench/fetch_model.py Qwen/Qwen3-VL-2B-Instruct-GGUF models Q4_K_M Q8_0
+      - name: Загрузка, ответ, остановка, выгрузка
+        run: |
+          /usr/bin/time -v build/host_test '${{ steps.m.outputs.model }}' '${{ steps.m.outputs.mmproj }}' tests/fixtures/drawings/06-chains/drawing.png 4096 2> time.txt
+          grep -E "Maximum resident|Elapsed" time.txt
+
+  emulator:
+    name: Обёртка на Android-эмуляторе x86_64 (не телефон)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - run: git clone -q --depth 1 --branch $LLAMA_TAG https://github.com/ggml-org/llama.cpp android/ai/llama.cpp
+      - name: NDK — libfresa_llm.so (arm64-v8a, x86_64) и host_test (x86_64)
+        run: |
+          NDK="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"; echo "NDK $NDK"
+          for ABI in arm64-v8a x86_64; do
+            cmake -S android/ai -B b-$ABI -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=$ABI -DANDROID_PLATFORM=android-28 -DCMAKE_BUILD_TYPE=Release
+            cmake --build b-$ABI -j 4 --target fresa_llm host_test
+            "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" b-$ABI/libfresa_llm.so b-$ABI/host_test
+            ls -la b-$ABI/libfresa_llm.so b-$ABI/host_test
+            echo "$ABI: libfresa_llm.so $(( $(stat -c %s b-$ABI/libfresa_llm.so) / 1024 / 1024 )) МБ" >> $GITHUB_STEP_SUMMARY
+          done
+      - id: m
+        run: python3 tests/ai-bench/fetch_model.py Qwen/Qwen3-VL-2B-Instruct-GGUF models Q4_K_M Q8_0
+      - name: KVM для эмулятора
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Эмулятор Android 14 x86_64, 6 ГБ — запуск обёртки с моделью
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          ram-size: 6144M
+          disk-size: 8G
+          cores: 4
+          emulator-options: -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot
+          script: |
+            adb push b-x86_64/host_test /data/local/tmp/host_test
+            adb push '${{ steps.m.outputs.model }}' /data/local/tmp/model.gguf
+            adb push '${{ steps.m.outputs.mmproj }}' /data/local/tmp/mmproj.gguf
+            adb push tests/fixtures/drawings/06-chains/drawing.png /data/local/tmp/d.png
+            adb shell chmod 755 /data/local/tmp/host_test
+            adb shell getprop ro.product.cpu.abi
+            adb shell cat /proc/meminfo | head -3
+            adb shell "cd /data/local/tmp && ./host_test model.gguf mmproj.gguf d.png 4096" | tee emu.txt
+            grep -q "ВЫГРУЗКА" emu.txt
+      - uses: actions/upload-artifact@v4
+        with: { name: libfresa_llm, path: 'b-*/libfresa_llm.so', retention-days: 14 }

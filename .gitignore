@@ -27,3 +27,4 @@ tests/fixtures/private/*
 _site/
 _site-test/
 __pycache__/
+android/ai/llama.cpp/

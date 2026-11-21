@@ -1807,6 +1807,19 @@ function plateAIBox(){
   <div id="aiCfg"></div><p class="hint" id="aiStatus" role="status"></p>
   <button class="btn s" type="button" id="aiRun" disabled>Проверить чертёж ИИ</button><div id="aiOut"></div></div>`;
 }
+/** Тестовая сборка Android: модель скачивается только по кнопке с подтверждением размера; отмена, докачка, удаление. */
+function aiAndroidCfg(box,refresh){
+ const F=window.FresaAI,st0=()=>{try{return JSON.parse(F.status());}catch(e){return {};}},mbs=b=>Math.round((b||0)/1048576)+' МБ';
+ const draw=()=>{const s=st0(),dl=s.download==='downloading'||s.download==='verifying';
+  box.innerHTML=`<p class="hint">Модель Qwen3-VL-2B (Apache-2.0) — ${mbs(s.bytes)}; не входит в приложение, скачивается только этой кнопкой (Wi-Fi). Свободно на телефоне: ${mbs(s.freeDisk)}, ОЗУ: ${mbs(s.ramTotal)} (свободно ${mbs(s.ramAvail)}). Экспериментально: координаты модель путает — только подсказки.</p>
+  ${s.modelReady?'<button class="btn s" type="button" id="aiDel">Удалить модель с телефона</button>':dl?`<p>${s.download==='verifying'?'Проверяю контрольную сумму…':'Скачано '+mbs(s.done)+' из '+mbs(s.total)}</p><button class="btn s" type="button" id="aiCancel">Отменить загрузку</button>`
+   :`<button class="btn s" type="button" id="aiDl">Скачать модель (${mbs(s.bytes)})</button>${s.download==='error'||s.download==='cancelled'?'<p class="hint">'+esc(s.error||'')+'</p>':''}`}`;
+  const b=$('#aiDl');if(b)b.onclick=()=>{if(b.dataset.ok){F.download();draw();}else{b.dataset.ok='1';b.textContent='Подтвердить: скачать '+mbs(s.bytes)+' из интернета';}};
+  const c=$('#aiCancel');if(c)c.onclick=()=>{F.cancelDownload();setTimeout(draw,300);};
+  const d=$('#aiDel');if(d)d.onclick=()=>{F.deleteModel();refresh();};};
+ draw();
+ import('./src/ai/provider.js').then(P=>{const off=P.onAIEvent(e=>{if(!box.isConnected){off();return;}if(e.type==='download'){draw();if(e.state==='done')refresh();}});});
+}
 /** Картинка чертежа для модели: фото — как есть, PDF — страница, DXF — отрисовка линий, окружностей и надписей. */
 async function plateAIImage(data){
  if(data.kind==='image')return data.file;
@@ -1828,6 +1841,7 @@ function bindPlateAI(data){
   const my=++seq;P=P||await import('./src/ai/provider.js');if(my!==seq)return;S=P.loadSettings();sel.value=S.provider;
   cfg.innerHTML=S.provider==='ollama'?`<div class="grid"><label>Адрес Ollama<input id="aiUrl" value="${esc(S.url)}"></label><label>Модель<input id="aiModel" value="${esc(S.model)}"></label></div>`:'';
   if(S.provider==='ollama'){$('#aiUrl').onchange=$('#aiModel').onchange=()=>{S.url=$('#aiUrl').value.trim();S.model=$('#aiModel').value.trim();P.saveSettings(S);refresh();};}
+  if(S.provider==='android'&&window.FresaAI)aiAndroidCfg(cfg,refresh);
   stat.textContent='Проверяю…';run.disabled=true;
   const st0=await P.current().status();if(my!==seq)return;stat.textContent=(st0.ok?'✓ ':'— ')+st0.reason;run.disabled=!st0.ok||S.provider==='none';
  };

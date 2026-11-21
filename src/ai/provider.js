@@ -4,7 +4,7 @@
 // Провайдер:  { id, name, async status() → {ok, reason, info}, async analyze(imageBlob, {signal}) → сырой JSON модели }
 //   none     — без ИИ (всегда доступен)
 //   ollama   — Ollama на этом ПК (Windows/Mac/Linux), необязательно: пользователь сам ставит Ollama и модель
-//   android  — llama.cpp внутри APK через мост AndroidApp (ещё не встроен — сообщает причину)
+//   android  — llama.cpp + mtmd в ТЕСТОВОЙ сборке Android через мост FresaAI (модель — только по кнопке)
 //   browser  — WebGPU в браузере (iPhone/ПК; ещё не встроен — сообщает причину и что известно об устройстве)
 //
 // Ответ модели ВСЕГДА проходит validate.crossCheck: значения ИИ — только подсказки, сверенные с рисунком.
@@ -86,16 +86,33 @@ export function ollama(cfg) {
   };
 }
 
-/** Android: llama.cpp внутри APK через мост AndroidApp.ai* (этап «Android AI» — ещё не встроен). */
+/** События моста FresaAI (тестовая сборка Android): {type:'download'|'loaded'|'result'|'error', ...}. */
+const listeners = new Set();
+if (typeof window !== 'undefined') window.__fresaAI = { onEvent: e => { for (const f of [...listeners]) try { f(e); } catch (x) { /* нет */ } } };
+export const onAIEvent = f => { listeners.add(f); return () => listeners.delete(f); };
+
+/** Android: llama.cpp + mtmd внутри ТЕСТОВОЙ сборки через мост FresaAI. Модель — только по кнопке «Скачать модель». */
 export const android = {
   id: 'android', name: 'На телефоне (llama.cpp)',
   async status() {
-    const A = window.AndroidApp;
-    if (!A) return { ok: false, reason: 'это не приложение Android' };
-    if (typeof A.aiStatus !== 'function') return { ok: false, reason: 'в этой версии APK локальной модели ещё нет — работает режим без ИИ' };
-    try { const s = JSON.parse(A.aiStatus()); return { ok: !!s.ok, reason: s.reason || '', info: s }; } catch (e) { return { ok: false, reason: 'мост ИИ ответил ошибкой' }; }
+    const F = typeof window !== 'undefined' && window.FresaAI;
+    if (!F) return { ok: false, reason: window.AndroidApp ? 'в этой версии APK локальной модели нет (она только в тестовой сборке «Fresa ТЕСТ ИИ») — работает режим без ИИ' : 'это не приложение Android' };
+    try { const s = JSON.parse(F.status()); return { ok: !!s.ok, reason: s.reason || '', info: s }; } catch (e) { return { ok: false, reason: 'мост ИИ ответил ошибкой' }; }
   },
-  async analyze() { throw new Error('локальная модель на Android ещё не встроена'); },
+  async analyze(blob, { signal } = {}) {
+    const F = window.FresaAI; if (!F) throw new Error('локальной модели нет в этой сборке');
+    const job = 'j' + Date.now(), t0 = performance.now(), b64 = await toB64(await shrink(blob, 1280));
+    return new Promise((ok, no) => {
+      const off = onAIEvent(e => {
+        if (e.job !== job) return;
+        if (e.type === 'result') { off(); const json = parseJSON(e.text); ok({ json, raw: e.text, ms: Math.round(performance.now() - t0), model: 'Qwen3-VL-2B Q4_K_M (телефон)' }); }
+        if (e.type === 'error') { off(); no(new Error(e.error)); }
+      });
+      if (signal) signal.addEventListener('abort', () => { F.stop(); off(); no(new Error('остановлено')); });
+      const r = JSON.parse(F.run(b64, PROMPT, 4096, 1500, job));
+      if (!r.ok) { off(); no(new Error(r.error)); }
+    });
+  },
 };
 
 /** Браузер (iPhone Safari, ПК): WebGPU. Пока только проверка возможностей — модель не запускается. */

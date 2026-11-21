@@ -1,0 +1,27 @@
+# libfresa_llm.so (Android, только тестовая сборка) и host_test (ПК, проверка в CI).
+# llama.cpp подключается из папки LLAMA_DIR (CI клонирует закреплённый тег).
+cmake_minimum_required(VERSION 3.22)
+project(fresa_llm CXX C)
+set(CMAKE_CXX_STANDARD 17)
+set(LLAMA_DIR "${CMAKE_CURRENT_SOURCE_DIR}/llama.cpp" CACHE PATH "исходники llama.cpp")
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_SERVER OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_COMMON OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_MTMD ON CACHE BOOL "" FORCE)       # только библиотека mtmd (картинки), без остальных программ llama.cpp
+set(LLAMA_CURL OFF CACHE BOOL "" FORCE)
+set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
+add_subdirectory(${LLAMA_DIR} llama EXCLUDE_FROM_ALL)
+add_library(fresa_core STATIC fresa_core.cpp)
+target_link_libraries(fresa_core PUBLIC mtmd llama)
+target_include_directories(fresa_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${LLAMA_DIR}/tools/mtmd ${LLAMA_DIR}/include)
+if(ANDROID)
+  add_library(fresa_llm SHARED fresa_jni.cpp)
+  target_link_libraries(fresa_llm PRIVATE fresa_core log)
+  target_link_options(fresa_llm PRIVATE -Wl,--gc-sections -Wl,-z,max-page-size=16384)   # 16 КБ страницы (Android 15+)
+endif()
+# проверочная программа: на ПК и (для эмулятора) под Android
+add_executable(host_test host_test.cpp)
+target_link_libraries(host_test PRIVATE fresa_core)

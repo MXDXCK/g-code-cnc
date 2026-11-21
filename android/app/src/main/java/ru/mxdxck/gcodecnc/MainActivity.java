@@ -32,6 +32,7 @@ public class MainActivity extends Activity {
     private static final int FILE_REQ = 7;
     private WebView web;
     private ValueCallback<Uri[]> fileCallback;
+    private Object aiBridge;   // только в тестовой сборке (класс AiBridge есть лишь в src/beta); в рабочей — null
 
     @Override
     protected void onCreate(Bundle state) {
@@ -87,6 +88,11 @@ public class MainActivity extends Activity {
         });
 
         web.addJavascriptInterface(new Bridge(), "AndroidApp");
+        // локальная нейросеть — только в тестовой сборке: в рабочей (release) класса AiBridge нет, мост не появляется
+        try {
+            aiBridge = Class.forName("ru.mxdxck.gcodecnc.AiBridge").getConstructor(Activity.class, WebView.class).newInstance(this, web);
+            web.addJavascriptInterface(aiBridge, "FresaAI");
+        } catch (ClassNotFoundException e) { aiBridge = null; } catch (Exception e) { aiBridge = null; }
         if (state != null) web.restoreState(state);
         else web.loadUrl("https://" + HOST + "/assets/index.html");
     }
@@ -99,6 +105,12 @@ public class MainActivity extends Activity {
             return;
         }
         super.onActivityResult(req, res, data);
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (aiBridge != null) try { aiBridge.getClass().getMethod("onTrimMemory", int.class).invoke(aiBridge, level); } catch (Exception ignored) { }
     }
 
     @Override
