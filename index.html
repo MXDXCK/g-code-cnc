@@ -95,6 +95,7 @@ input[type=range]{padding:0;accent-color:var(--acc);border:0;background:none}
 #sheet .pn{position:absolute;top:0;right:0;bottom:0;width:min(640px,100%);background:var(--pan);border-left:1px solid var(--line);display:flex;flex-direction:column;padding-top:env(safe-area-inset-top);box-shadow:-10px 0 40px #0008}
 #sheet .hd{display:flex;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--line)}
 #sheet .bd{flex:1;overflow:auto;padding:14px;padding-bottom:calc(20px + env(safe-area-inset-bottom));-webkit-overflow-scrolling:touch}
+.diag-row{padding:8px 0;border-bottom:1px solid var(--line)}.diag-row[data-ok=false] b{color:#e5484d}
 .mi{display:flex;gap:12px;align-items:center;width:100%;text-align:left;background:var(--pan2);border:1px solid var(--line);color:var(--tx);border-radius:12px;padding:12px;margin-bottom:8px;font:inherit;cursor:pointer}
 .mi:hover{border-color:var(--acc)}.mi i{font-style:normal;font-size:24px}.mi small{display:block;color:var(--mut);font-size:12px}
 table.t{width:100%;border-collapse:collapse;font-size:13px}table.t td,table.t th{border-bottom:1px solid var(--line);padding:6px 4px;text-align:left;vertical-align:top}table.t th{color:var(--mut);font-weight:600}
@@ -1415,6 +1416,8 @@ function plateView(){
   <p>${esc(st.prog.name||'Деталь')} · ${esc(stkShort())} · ${esc(s.wcs)} · ноль XY: ${esc(ORIG[s.origin]||'—')}</p>
   <div class="row"><button class="btn s" onclick="closeMenu();show('proj')">Заготовка и ноль</button><button class="btn s" onclick="closeMenu();show('tools')">Инструменты</button></div>
   <label>Чертёж: DXF, PDF или фото<input id="plateFile" type="file" accept=".dxf,.pdf,application/pdf,image/*"></label>
+  <label class="btn s" style="display:inline-block">📷 Снять чертёж камерой<input id="plateCam" type="file" accept="image/*" capture="environment" style="display:none"></label>
+  <p class="hint">Совет для фото: весь лист в кадре, на тёмном столе, без бликов; телефон — как можно ровнее над листом.</p>
   <p id="plateLoadStatus" role="status"></p><div id="plateReview"></div></div>${plateSaved()}`;
 }
 function plateForm(data){
@@ -1764,6 +1767,7 @@ function bindPlate(){
    if(e.rect)review.innerHTML=plateRectBox({view:{rect:e.rect}}),bindPlateRect({view:{rect:e.rect}},o=>load(file,o));}}
  };
  input.onchange=()=>load(input.files[0]);
+ const cam=$('#plateCam');if(cam)cam.onchange=()=>{if(cam.files[0])load(cam.files[0]);};
 }
 /** Лист и перспектива (фото): миниатюра исходника с четырьмя углами, которые можно перетащить, и результат исправления. */
 function plateRectBox(data){
@@ -2912,7 +2916,7 @@ window.gotoLine=n=>{closeMenu();show('code');if(!CV.edit){cvGo(n);return;}const 
 /* ---------- меню ☰ ---------- */
 const MENU=[['plate','⊞','По чертежу','DXF, PDF или фото → отверстия → центровка и сверление (прототип)'],['draw','✏','Чертёж 2D','Начертить деталь или обвести фото чертежа — как в КОМПАС'],['mode','🎚','Режим работы','Новичок — подсказки и шаги · Опытный — все параметры'],['sheet','📋','Лист наладки','Инструмент, операции, схема детали — печать или PDF'],['ocr','📷','Программа с фото','Сфотографировать программу — распознать и перевести в параметрию'],['lib','📁','Мои детали','Сохранённые проекты: открыть, сохранить, удалить'],
  ['check','✅','Проверка программы','Столкновения G0, шпиндель, корректоры, режимы'],['calc','🧮','Калькулятор режимов','По материалу и инструменту, утончение стружки'],
- ['ref','📖','Справочник Fanuc','G- и M-коды, коды тревог'],['thr','🔩','Резьбы','Метрические: шаг, сверло под резьбу'],['tol','📏','Допуски','H / h / js по квалитетам IT6–IT14'],['upd','⟳','Обновления','Проверить и установить новую версию'],['about','ℹ️','О программе','Версия, соглашение, политика конфиденциальности, связь']];
+ ['ref','📖','Справочник Fanuc','G- и M-коды, коды тревог'],['thr','🔩','Резьбы','Метрические: шаг, сверло под резьбу'],['tol','📏','Допуски','H / h / js по квалитетам IT6–IT14'],['diag','🩺','Проверка устройства','iPhone, браузер: память, фото, распознавание, 3D, работа без сети — отчёт'],['upd','⟳','Обновления','Проверить и установить новую версию'],['about','ℹ️','О программе','Версия, соглашение, политика конфиденциальности, связь']];
 const MENUX={cyc:['cyc','＋','Добавить операцию',''],thrw:['thrw','🔩','Отверстие под резьбу',''],ocr:['ocr','📷','Программа с фото','']};
 window.openMenu=v=>{if(v=='upd'||v=='draw'){closeMenu();show(v);return;}$('#sheet').classList.add('on');const T=MENU.find(m=>m[0]==v)||MENUX[v];$('#shTitle').textContent=T?T[2]:'Меню';$('#shBack').style.visibility=T&&v!='cyc'?'visible':'hidden';
  const B=$('#shBody');if(!T){B.innerHTML=MENU.map(([k,i,t,d])=>`<button class="mi" onclick="openMenu('${k}')"><i>${i}</i><span><b>${t}</b><small>${d}</small></span></button>`).join('');return;}
@@ -2920,6 +2924,22 @@ window.openMenu=v=>{if(v=='upd'||v=='draw'){closeMenu();show(v);return;}$('#shee
 window.closeMenu=()=>$('#sheet').classList.remove('on');
 const VIEW_AFTER={};
 VIEW_AFTER.plate=bindPlate;
+VIEW_AFTER.diag=async()=>{
+ const D=await import('./src/diag.js'),list=$('#diagList'),stat=$('#diagStatus'),txt=$('#diagText'),res=[];
+ const ctx={version:APP_VERSION,build:BUILD_TAG,at:window.__at,ocrWorker:()=>window.__fresaOcrWorker({tessedit_pageseg_mode:'11'}),
+  ocrWorkerRu:()=>window.__fresaOcrWorker({tessedit_pageseg_mode:'11'},null,'rus+eng'),pdfjs:async()=>(await import('./src/drawing/import-pdf.js')).loadPdfjs(pdfLocal())};
+ const show=r=>{res.push(r);const el=document.createElement('div');el.className='diag-row';el.dataset.name=r.name;el.dataset.ok=String(r.ok);
+  el.innerHTML=`<b>${r.ok===true?'✓':r.ok===false?'✗':'—'} ${esc(r.name)}</b> <small>${r.ms} мс</small><br><span class="hint">${esc(r.text)}</span>`;list.appendChild(el);
+  txt.value=D.report(res,ctx);for(const b of ['diagCopy','diagShare','diagSave'])$('#'+b).disabled=false;};
+ $('#diagRun').onclick=async()=>{const b=$('#diagRun');b.disabled=true;list.replaceChildren();res.length=0;stat.textContent='Проверяю… (распознавание в первый раз загружает словари — до минуты)';
+  try{await D.runAll(ctx,r=>{show(r);stat.textContent='Проверено: '+res.length+' из '+D.CHECKS.length;});stat.textContent='Готово';}finally{b.disabled=false;}};
+ $('#diagOff').onclick=async()=>{const b=$('#diagOff');b.disabled=true;try{await D.prepareOffline(ctx,m=>stat.textContent=m);const [r]=await D.runAll(ctx,()=>{},['Без интернета']);show(r);}
+  catch(e){stat.textContent='Не удалось: '+e.message+' — нужен интернет';}finally{b.disabled=false;}};
+ $('#diagPhoto').onchange=async e=>{const f=e.target.files[0];if(!f)return;stat.textContent='Раскодирую фото…';const r=await D.photoCheck(f);show({name:'Своё фото',ms:0,...r});stat.textContent='Готово';};
+ $('#diagCopy').onclick=async()=>{try{await navigator.clipboard.writeText(txt.value);stat.textContent='Отчёт скопирован — вставь его в чат';}catch(e){txt.select();stat.textContent='Выдели текст отчёта и скопируй вручную';}};
+ $('#diagShare').onclick=async()=>{try{if(navigator.share)await navigator.share({title:'Fresa — проверка устройства',text:txt.value});else stat.textContent='«Поделиться» недоступно — скопируй отчёт';}catch(e){}};
+ $('#diagSave').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt.value],{type:'text/plain;charset=utf-8'}));a.download='fresa-proverka.txt';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},1000);};
+};
 VIEW_AFTER.cyc=()=>renderCyc();
 VIEW_AFTER.ocr=()=>{const ta=$('#ocrT');if(ta)ta.oninput=()=>{ocrText=ta.value;};};
 /* мастер: отверстие под резьбу → центровка (+фаска), сверление, метчик или резьбофреза */
@@ -2947,6 +2967,12 @@ window.wzAdd=()=>{const c=wzCalc();if(!c.n)return toast('Нет точек от�
  else mk('tap',{depth:c.dep,rp:5},need('tap',c.D,c.P));
  st.ops.push(...add);selOp=add[0].id;save();closeMenu();show('ops');toast(`Добавлено переходов: ${add.length}`+(newT.length?' · в магазин: '+newT.join(', '):''));};
 const VIEWS={
+ diag:()=>`<div class="card"><p class="hint">Проверяет, как этот телефон или браузер справляется с Fresa: память, большие фото, распознавание надписей, 3D, работа без интернета. Проект (заготовка, операции, программа) не меняется. Отчёт никуда не отправляется — его можно скопировать и вставить в чат.</p>
+  <div class="row"><button class="btn p" id="diagRun">Запустить проверку</button><button class="btn s" id="diagOff">Подготовить к работе без интернета</button></div>
+  <label>Проверить своё фото (в т. ч. HEIC с камеры)<input id="diagPhoto" type="file" accept="image/*"></label>
+  <p id="diagStatus" role="status"></p><div id="diagList"></div>
+  <div class="row"><button class="btn s" id="diagCopy" disabled>Скопировать отчёт</button><button class="btn s" id="diagShare" disabled>Поделиться</button><button class="btn s" id="diagSave" disabled>Сохранить файлом</button></div>
+  <textarea id="diagText" readonly rows="8" style="width:100%;font:12px ui-monospace,monospace" placeholder="Здесь появится отчёт"></textarea></div>`,
  plate:plateView,
  mode:()=>modeHTML(),
  cyc:()=>`<button class="dpromo" style="margin-bottom:12px" onclick="closeMenu();show('draw')"><span class="pi">✏</span><span><b>Начертить контур</b><small>Своя форма — в чертеже 2D, потом «Обработать»</small></span></button>`+(easy()?'<div class="hint" style="margin:0 0 12px">Обычный порядок: <b>Торцовка → Контур или Карман → Отверстия → Фаска</b>. Нажми цикл — откроются его размеры.</div>':'')+'<div id="cycG"></div>',

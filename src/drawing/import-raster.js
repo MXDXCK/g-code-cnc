@@ -98,11 +98,18 @@ async function decode(blob, maxSide) {
     const k0 = maxSide / Math.max(sz.w, sz.h);
     try { bm = await createImageBitmap(blob, { resizeWidth: Math.round(sz.w * k0), resizeQuality: 'high' }); } catch (e) { bm = null; }
   }
-  if (!bm) bm = await createImageBitmap(blob);
+  if (!bm) try { bm = await createImageBitmap(blob); } catch (e) {
+    // запасной путь: через <img> (так браузер иногда открывает то, что не умеет createImageBitmap, например HEIC)
+    const url = URL.createObjectURL(blob);
+    try { const im = new Image(); im.src = url; await im.decode(); bm = im; }
+    catch (e2) { throw new Error('Фото не открылось' + (/heic|heif/i.test(blob.type || blob.name || '') ? ' (HEIC). В настройках камеры iPhone выбери «Наиболее совместимый» или пришли фото как JPG' : '') + '.'); }
+    finally { setTimeout(() => URL.revokeObjectURL(url), 0); }
+  }
+  if (bm.naturalWidth) { bm = { width: bm.naturalWidth, height: bm.naturalHeight, img: bm }; }
   const srcW = sz ? sz.w : bm.width, srcH = sz ? sz.h : bm.height;
   const k = Math.min(1, maxSide / Math.max(bm.width, bm.height));
   const W = Math.round(bm.width * k), H = Math.round(bm.height * k), cv = document.createElement('canvas'); cv.width = W; cv.height = H;
-  const c = cv.getContext('2d', { willReadFrequently: true }); c.fillStyle = '#fff'; c.fillRect(0, 0, W, H); c.drawImage(bm, 0, 0, W, H);
+  const c = cv.getContext('2d', { willReadFrequently: true }); c.fillStyle = '#fff'; c.fillRect(0, 0, W, H); c.drawImage(bm.img || bm, 0, 0, W, H);
   if (bm.close) bm.close();
   const d = c.getImageData(0, 0, W, H).data, g = new Float32Array(W * H);
   for (let i = 0; i < W * H; i++) g[i] = 0.299 * d[4 * i] + 0.587 * d[4 * i + 1] + 0.114 * d[4 * i + 2];
@@ -182,7 +189,7 @@ function phrases(words, ru = false) {
     // (и с полем допуска: «@10H7» → «Ø10H7»)
     const m = /(^|\s)[0OoQ@DОоФф](\d+(?:[.,]\d+)?)([A-Za-z]{1,2}\d{1,2})?$/.exec(p.s);
     if (m && !/^\d+$/.test(p.s.trim()) || (m && /^0\d/.test(p.s.trim()))) { p.s = p.s.replace(/(^|\s)[0OoQ@DОоФф](\d+(?:[.,]\d+)?)([A-Za-z]{1,2}\d{1,2})?$/, '$1Ø$2$3'); p.conf = Math.min(p.conf, 0.6); p.guess = 'Ø из «' + m[0].trim() + '»'; }
-    p.s = p.s.replace(/(\d+)\s*(?:OTB|0TB|oTB|OTS|ors|ove|otb|отв)\.?/i, '$1 отв.');
+    p.s = p.s.replace(/(\d+)\s*(?:OTB|0TB|oTB|OTS|ors|ove|otb|oms|0ms|отв|[oо0][tтm][bвs8])\.?(?=\s|$)/i, '$1 отв.');
   }
   // «слова» без цифр с низкой уверенностью — обычно это углы и штрихи чертежа («L», «=)»), а не надписи:
   // их не берём, чтобы они не закрывали линии под собой

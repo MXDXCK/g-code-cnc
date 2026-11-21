@@ -63,7 +63,8 @@ async function wizard(page, set, n) {
 }
 // перетащить угол i в точку (доли кадра) по настоящему холсту — как пальцем
 async function dragCorner(page, i, to) {
-  const cv = page.locator('#plateRectCv'), box = await cv.boundingBox(), Q = JSON.parse(await cv.getAttribute('data-quad'));
+  const cv = page.locator('#plateRectCv'); await cv.scrollIntoViewIfNeeded();
+  const box = await cv.boundingBox(), Q = JSON.parse(await cv.getAttribute('data-quad'));
   await page.mouse.move(box.x + Q[i][0] * box.width, box.y + Q[i][1] * box.height); await page.mouse.down();
   await page.mouse.move(box.x + to[0] * box.width, box.y + to[1] * box.height, { steps: 6 }); await page.mouse.up();
 }
@@ -113,4 +114,16 @@ test('большое фото 4032 пикс. (как с камеры iPhone): у
   expect(Math.max(r.img.W, r.img.H)).toBeLessThanOrEqual(1600);
   expect(r.outline).toBe(true);
   expect(r.holes).toBe(5);
+});
+
+test('HEIC, который браузер не умеет открыть: понятное сообщение (Chromium HEIC не раскодирует; Safari — раскодирует сам)', async ({ page }) => {
+  await openApp(page);
+  const msg = await page.evaluate(async () => {
+    const P = await import('./src/drawing/pipeline.js');
+    const junk = new Uint8Array(4096).map((_, i) => (i * 37) & 255);
+    try { await P.readDrawing(new File([junk], 'IMG_0420.HEIC', { type: 'image/heic' }), { at: window.__at, ocr: async () => null }); return 'открылось'; }
+    catch (e) { return e.message; }
+  });
+  expect(msg).toContain('Фото не открылось (HEIC)');
+  expect(msg).toContain('Наиболее совместимый');
 });

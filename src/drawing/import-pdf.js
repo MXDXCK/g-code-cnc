@@ -20,8 +20,8 @@ export async function renderPdfPage(data, pdfjs, { page: pageNo = 1, maxSide = 1
   const page = await doc.getPage(pageNo), v1 = page.getViewport({ scale: 1 }), vp = page.getViewport({ scale: maxSide / Math.max(v1.width, v1.height) });
   const cv = document.createElement('canvas'); cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
   const ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
-  await page.render({ canvasContext: ctx, viewport: vp }).promise;
-  return await new Promise(res => cv.toBlob(res, 'image/png'));
+  try { await page.render({ canvasContext: ctx, viewport: vp }).promise; return await new Promise(res => cv.toBlob(res, 'image/png')); }
+  finally { cv.width = cv.height = 0; if (doc.destroy) await doc.destroy().catch(() => {}); }   // холст и документ — сразу освободить
 }
 
 const mul = (m, n) => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
@@ -45,8 +45,11 @@ const bez = (p0, p1, p2, p3, t) => { const u = 1 - t; return [u * u * u * p0[0] 
  * @param {ArrayBuffer|Uint8Array} data  содержимое PDF
  * @param {object} pdfjs                 модуль pdf.js (loadPdfjs)
  */
-export async function importPDF(data, pdfjs, { page: pageNo = 1 } = {}) {
+export async function importPDF(data, pdfjs, opt = {}) {
   const doc = await pdfjs.getDocument({ data: data instanceof Uint8Array ? data : new Uint8Array(data), isEvalSupported: false }).promise;
+  try { return await importDoc(doc, pdfjs, opt); } finally { if (doc.destroy) await doc.destroy().catch(() => {}); }   // освободить память (iPhone)
+}
+async function importDoc(doc, pdfjs, { page: pageNo = 1 } = {}) {
   const page = await doc.getPage(pageNo);
   const { fnArray, argsArray } = await page.getOperatorList();
   const OPS = pdfjs.OPS, STROKE = new Set([OPS.stroke, OPS.closeStroke, OPS.fillStroke, OPS.eoFillStroke, OPS.closeFillStroke, OPS.closeEOFillStroke]);

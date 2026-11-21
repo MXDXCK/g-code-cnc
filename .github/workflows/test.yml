@@ -43,3 +43,30 @@ jobs:
             test-report
             test-results
           retention-days: 7
+
+  webkit:
+    name: WebKit как iPhone 17 (не настоящий Safari)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - name: Браузер WebKit
+        run: npx playwright install --with-deps webkit
+      - name: Тесты для iPhone в WebKit
+        env:
+          CI: '1'
+          WEBKIT: '1'
+        run: npx playwright test
+      - name: Отчёт
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-report-webkit
+          path: |
+            test-report
+            test-results
+          retention-days: 7

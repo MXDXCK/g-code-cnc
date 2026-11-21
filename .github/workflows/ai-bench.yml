@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: 'all — всё; vlm — сравнение моделей; sweep — Qwen3-VL-2B по контексту/квантованию; ocr — Tesseract/PaddleOCR на русских надписях; android — сборка llama.cpp+mtmd под Android; ollama — Fresa + Ollama'
+        description: 'all — всё; vlm — сравнение моделей; sweep — Qwen3-VL-2B по контексту/квантованию; ocr — Tesseract/PaddleOCR на русских надписях; android — сборка llama.cpp+mtmd под Android; florence — компактная Vision-модель для iPhone; ollama — Fresa + Ollama'
         default: all
   push:
     branches-ignore: [main]
@@ -207,6 +207,40 @@ jobs:
           file mtmd-arm64; ls -la "$B" mtmd-arm64
           { echo "## llama.cpp $(cat llama-tag.txt) + mtmd под Android arm64-v8a"; echo; echo "Собрано: $(file -b mtmd-arm64 | cut -c1-90)"; \
             echo; echo "Размер после strip: $(( $(stat -c %s mtmd-arm64) / 1024 / 1024 )) МБ (без модели). На телефоне не запускалось."; } >> $GITHUB_STEP_SUMMARY
+
+  # Компактный распознаватель для iPhone: Florence-2-base (MIT) через Transformers.js — замер на CPU, не на телефоне
+  florence:
+    name: 'florence-2-base ${{ matrix.dtype }} (Transformers.js)'
+    if: github.event_name == 'workflow_dispatch' && (inputs.only == 'all' || inputs.only == 'florence')
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix: { dtype: [q8, fp32] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: mkdir -p /tmp/f && cd /tmp/f && npm init -y >/dev/null && npm install --no-audit --no-fund @huggingface/transformers@3
+      - run: cd /tmp/f && node $GITHUB_WORKSPACE/tests/ai-bench/run_florence.mjs $GITHUB_WORKSPACE/results ${{ matrix.dtype }}
+      - run: du -sh ~/.cache/huggingface /tmp/f/node_modules/@huggingface/transformers/.cache 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'ai-bench-florence-${{ matrix.dtype }}', path: results, retention-days: 30 }
+
+  # PaddleOCR с МОБИЛЬНЫМ детектором (как было бы на телефоне), чтобы сравнить честно с Tesseract
+  paddle-mobile:
+    name: paddleocr mobile det
+    if: github.event_name == 'workflow_dispatch' && (inputs.only == 'all' || inputs.only == 'florence' || inputs.only == 'ocr')
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.11' }
+      - run: pip install --quiet paddlepaddle paddleocr
+      - run: cd tests/ai-bench && PADDLE_DET=PP-OCRv5_mobile_det python3 run_paddle.py ../../results
+      - run: du -sh ~/.paddlex/official_models/* 2>/dev/null || true
 
   report:
     needs: [vlm, paddleocr, sweep, ocr]

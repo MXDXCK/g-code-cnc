@@ -22,3 +22,8 @@ test-report/
 # свои чертежи владельца — никогда не публикуются (tests/fixtures/private/README.md)
 tests/fixtures/private/*
 !tests/fixtures/private/README.md
+
+# тестовая веб-версия (собирается tools/build-test-web.mjs)
+_site/
+_site-test/
+__pycache__/

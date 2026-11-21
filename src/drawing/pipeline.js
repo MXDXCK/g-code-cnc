@@ -9,7 +9,7 @@ export function kindOf(file) {
   const n = (file.name || '').toLowerCase();
   if (/\.dxf$/.test(n)) return 'dxf';
   if (/\.pdf$/.test(n) || file.type === 'application/pdf') return 'pdf';
-  if (/^image\//.test(file.type) || /\.(png|jpe?g|webp|bmp|gif|heic)$/.test(n)) return 'image';
+  if (/^image\//.test(file.type) || /\.(png|jpe?g|webp|bmp|gif|heic|heif|avif|tiff?)$/.test(n)) return 'image';
   return null;
 }
 

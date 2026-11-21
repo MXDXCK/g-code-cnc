@@ -1,0 +1,44 @@
+# Тестовая Fresa для iPhone — файл для ОТДЕЛЬНОГО репозитория в ОТДЕЛЬНОЙ организации GitHub
+# (например, организация fresa-test-mxdxck, репозиторий fresa → https://fresa-test-mxdxck.github.io/fresa/).
+# Положить как .github/workflows/deploy-pages.yml в том репозитории. Settings → Pages → Source: GitHub Actions.
+#
+# Берёт ветку feature/fresa-local-ai из публичного https://github.com/MXDXCK/g-code-cnc, собирает тестовую копию
+# (tools/build-test-web.mjs: «ТЕСТ», номер сборки, свои ключи, свой кэш) и публикует. Токены и секреты не нужны.
+# Рабочая Fresa (https://mxdxck.github.io/g-code-cnc/), её репозиторий, релизы и RuStore не затрагиваются.
+name: Тестовая Fresa
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 */6 * * *'    # каждые 6 часов — подтянуть свежую ветку
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: MXDXCK/g-code-cnc
+          ref: feature/fresa-local-ai
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Собрать тестовую копию
+        run: node tools/build-test-web.mjs _site "web-test.${{ github.run_number }}+$(git rev-parse --short HEAD)"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.d.outputs.page_url }}
+    steps:
+      - id: d
+        uses: actions/deploy-pages@v4
