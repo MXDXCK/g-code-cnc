@@ -488,7 +488,7 @@ nav button svg{width:22px;height:22px;display:block}
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 
-const APP_VERSION='2.9.2';
+const APP_VERSION='2.9.3';
 const $=s=>document.querySelector(s);
 const uid=()=>Math.random().toString(36).slice(2,9);
 const F=v=>{v=Math.round((+v||0)*1000)/1000;if(Math.abs(v)<1e-9)v=0;return v.toFixed(3).replace(/0+$/,'');};
@@ -1005,6 +1005,11 @@ function ctDesc(txt){const u=' '+String(txt||'').toUpperCase().replace(/^\s*T\s*
 /* все T из кода: шапка «(T1 ФРЕЗА D10)», комментарий у смены инструмента, #20=… (DIAMETR FREZY) внутри его участка, первые S и F */
 function codeTools(code){const I={},get=n=>I[n]||(I[n]={num:n});let cur=null,pend=null,lastC=null;
  String(code||'').split('\n').forEach((raw,ln)=>{const cms=[...raw.matchAll(/\(([^)]*)\)/g)].map(m=>m[1]),body=raw.replace(/\(.*?\)/g,'').replace(/;.*$/,'').toUpperCase(),cm=cms.join(' ');
+  const declaredTool=/^\s*T\s*0*(\d+)\b/i.exec(cm);
+  const declaredDiameter=/^\s*#\d+\s*=\s*(\d+(?:\.\d*)?|\.\d+)\s*$/.exec(body);
+  if(declaredTool&&+declaredTool[1]>0&&declaredDiameter&&+declaredDiameter[1]>0&&/\bDIA(?:M(?:ETR|ETER)?)?\b|ДИАМЕТР/i.test(cm)){
+   get(+declaredTool[1]).mac=+declaredDiameter[1];return;
+  }
   if(!body.trim()){const h=/^\s*T\s*0*(\d+)\b\s*[-:=]?\s*(.*)$/i.exec(cms[0]||'');if(h&&+h[1]>0){const q=get(+h[1]);if(q.hdr==null)q.hdr=ctDesc(h[2]);}else if(cm)lastC={t:cm,ln};return;}
   const mt=!/#/.test(body)&&/(?:^|[^A-Z])T\s*0*(\d+)/.exec(body),m6=/M0?6(?!\d)/.test(body);
   if(mt&&+mt[1]>0){const n=+mt[1],q=get(n);if(q.near==null){const tx=cm||(lastC&&ln-lastC.ln<=4?lastC.t:'');q.near=ctDesc(tx);}if(m6)cur=n;else pend=n;}
@@ -1745,6 +1750,9 @@ function parse(code){
  let X;try{X=expand(code)}catch(e){return{segs:[],time:0,len:{f:0,r:0},err:e.message};}
  const WO={};if(mpGet().mode=='wcs')parts().forEach(q=>WO[q.w]={x:q.x,y:q.y});let wo={x:0,y:0},loc={x:0,y:0,z:0};
  const tdia=toolDiaFromText(code),TD=n=>tdia[n]||(st.tools.find(t=>t.num==n)||{}).d||0;let dreg=null,g99=false,axA=false,lastC=null,inc=false,aC=0,aFrom=0;const uns=new Set();
+ // Fanuc T preselects the magazine position; M06 changes the active cutter.
+ const usesToolChange=X.some(({t})=>/M\s*0*6(?![.\d])/i.test(t.replace(/\([^)]*\)|;.*$/g,'')));
+ let pendingTool=null;
  const segs=[];let p={x:0,y:0,z:50},cur={...p},mode=0,cyc=null,cz=0,cr=0,init=50,tool=0,feed=100,time=0,len={f:0,r:0},comp=0,cR=0,buf=[],err='';
  const push=(a,b,rapid,ln,f=feed)=>{const l=Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z);if(l<1e-6)return;segs.push({a,b,rapid,tool,len:l,ln,v:rapid?20000:Math.max(1,f),a0:aFrom,a1:aC});if(rapid){len.r+=l;time+=l/20000}else{len.f+=l;time+=l/Math.max(1,f)}};
  const arcPts=(a,b,c,cw,za,zb,full)=>{const r=Math.hypot(a[0]-c[0],a[1]-c[1]),a0=Math.atan2(a[1]-c[1],a[0]-c[0]),a1=Math.atan2(b[1]-c[1],b[0]-c[0]);let da=a1-a0;
@@ -1765,7 +1773,9 @@ function parse(code){
   if(inc){if(w.X!=null)w.X+=p.x;if(w.Y!=null)w.Y+=p.y;if(w.Z!=null)w.Z+=p.z;}else{
   if(gs.includes(52)){if(w.X!=null)loc.x=w.X;if(w.Y!=null)loc.y=w.Y;if(w.Z!=null)loc.z=w.Z;return;}
   gs.forEach(g=>{if(g>=54&&g<=59&&Number.isInteger(g))wo=WO['G'+g]||{x:0,y:0};});if(w.X!=null)w.X+=wo.x+loc.x;if(w.Y!=null)w.Y+=wo.y+loc.y;if(w.Z!=null)w.Z+=loc.z;}
-  if(w.D!=null)dreg=w.D;if(gs.includes(98))g99=false;if(gs.includes(99))g99=true;if(w.T!=null)tool=w.T;if(w.F!=null&&!gs.includes(84))feed=w.F;
+  if(w.D!=null)dreg=w.D;if(gs.includes(98))g99=false;if(gs.includes(99))g99=true;if(w.T!=null)pendingTool=w.T;
+  if((w.M===6||!usesToolChange)&&pendingTool!=null){tool=pendingTool;pendingTool=null;}
+  if(w.F!=null&&!gs.includes(84))feed=w.F;
   if(gs.includes(40)&&comp){flush();comp=0;}
   const g4=gs.find(g=>g==41||g==42);if(g4){if(comp)flush();comp=g4;cR=TD(w.D??dreg??tool)/2;}
   gs.forEach(g=>{if(g<=3){mode=g;cyc=null;}if([73,81,82,83,84,85,86].includes(g)){cyc=g;init=p.z;}if(g==80)cyc=null;});
